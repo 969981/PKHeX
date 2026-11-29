@@ -78,9 +78,11 @@ public class ChtOrder21Generation
                     var encounter = encs.Cast<object>().First(e => (ushort)e.GetType().GetProperty("Species")!.GetValue(e)! == 911);
                     var trainer = new SimpleTrainerInfo(GameVersion.SL) { OT = "Ｃｉｎｄｙ", Gender = 0, Language = 10, TID16 = 12345, SID16 = 54321 };
                     var converter = encounter.GetType().GetMethod("ConvertToPKM", new[] { typeof(ITrainerInfo), typeof(EncounterCriteria) })!;
-                    var raid = (PK9)converter.Invoke(encounter, new object[] { trainer, EncounterCriteria.Unrestricted })!;
+                    PK9 raid;
+                    int attempt = 0;
+                    do { raid = (PK9)converter.Invoke(encounter, new object[] { trainer, EncounterCriteria.Unrestricted })!; } while (raid.Gender != 0 && ++attempt < 100);
                     raid.Ball = 21;
-                    raid.StatNature = Nature.Modest;
+                    raid.StatAlignment = Nature.Modest;
                     raid.EV_HP = 252; raid.EV_SPA = 252; raid.EV_SPD = 4;
                     raid.Move1 = set.Moves[0]; raid.Move2 = set.Moves[1]; raid.Move3 = set.Moves[2]; raid.Move4 = set.Moves[3];
                     raid.Move1_PP = 1; raid.Move2_PP = 1; raid.Move3_PP = 1; raid.Move4_PP = 1;
@@ -104,8 +106,9 @@ public class ChtOrder21Generation
                 if (pk.Ball != row.Ball) errors.Add("ball mismatch");
                 if (pk.IsShiny != (row.TID != 0)) errors.Add("shiny mismatch");
                 if (pk.Version != row.Game && !(row.Game == GameVersion.SL && pk.Version == GameVersion.VL) && !(row.Game == GameVersion.SW && pk.Version == GameVersion.SH) && !(row.Game == GameVersion.US && pk.Version == GameVersion.UM) && !(row.Game == GameVersion.SN && pk.Version == GameVersion.MN)) errors.Add("origin version mismatch");
+                if (row.Date.Length != 0 && pk.MetDate != DateOnly.ParseExact(row.Date, "yyyyMMdd", CultureInfo.InvariantCulture)) errors.Add("date mismatch");
                 if (row.TID != 0 && (!pk.FatefulEncounter || tid != row.TID || pk.OriginalTrainerName != row.OT)) errors.Add("event identity mismatch");
-                if (row.Name.StartsWith("06_") && (pk is not PK9 raid || !raid.RibbonMarkMightiest || raid.Nature != Nature.Rash)) errors.Add("Mightiest raid identity mismatch");
+                if (row.Name.StartsWith("06_") && (pk is not PK9 checkedRaid || !checkedRaid.RibbonMarkMightiest || checkedRaid.Nature != Nature.Rash)) errors.Add("Mightiest raid identity mismatch");
                 if (pk.StatAlignment != set.Nature) errors.Add("nature effect mismatch");
                 if (!new[] { pk.Move1, pk.Move2, pk.Move3, pk.Move4 }.Select(x => (int)x).SequenceEqual(set.Moves.Select(x => (int)x))) errors.Add("moves mismatch");
                 if (row.Game != GameVersion.PLA && !new[] {pk.EV_HP,pk.EV_ATK,pk.EV_DEF,pk.EV_SPE,pk.EV_SPA,pk.EV_SPD}.SequenceEqual(set.EVs)) errors.Add("EV mismatch");
