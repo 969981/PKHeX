@@ -1,0 +1,58 @@
+name: Simon CHT order rename and verify
+on:
+  push:
+    branches: [ci/cht-order-21-20261129]
+    paths: ['tools/SimonOrder/**', '.github/workflows/simon-order.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rename:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        core: [fallback, source]
+    env:
+      CHS_CORE_MODE: ${{ matrix.core }}
+      ORDER_INPUT: ${{ github.workspace }}/order-input
+      ORDER_OUTPUT: ${{ github.workspace }}/order-output
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: CHT-Order21-fallback-verified-only
+          run-id: 46278210886
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: order-input
+      - uses: actions/checkout@v4
+        if: matrix.core == 'source'
+        with:
+          repository: kwsch/PKHeX
+          ref: bfe89c74a3f5265805e364b79bc04ad38ebbc5ea
+          path: upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: 969981/PKHeX-Plugins_CHS
+          ref: develop
+          path: ${{ matrix.core == 'source' && 'upstream/PKHeX-Plugins/PKHeX-Plugins_CHS' || 'plugin' }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Rename and verify exact original files
+        shell: pwsh
+        run: |
+          $plugin = if ('${{ matrix.core }}' -eq 'source') { 'upstream/PKHeX-Plugins/PKHeX-Plugins_CHS' } else { 'plugin' }
+          New-Item -ItemType Directory -Force $env:ORDER_OUTPUT | Out-Null
+          Copy-Item tools/SimonOrder/SimonOrderTests.cs "$plugin/AutoModTests/"
+          dotnet test "$plugin/AutoModTests/AutoModTests.csproj" -c Release --filter "FullyQualifiedName~SimonOrderTests" --logger "trx;LogFileName=results.trx" --results-directory "$env:ORDER_OUTPUT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item order-input/legality.tsv order-output/original-legality.tsv
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Simon-CHT21-${{ matrix.core }}
+          path: order-output/
+          if-no-files-found: error
+          retention-days: 14
