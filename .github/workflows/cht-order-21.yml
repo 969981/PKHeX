@@ -1,11 +1,12 @@
-name: CHT Order 21 native PKM generation
+name: Simon Shiny CHT Order 21
 on:
   push:
-    branches: [ci/cht-order-21-20261129]
+    branches: [ci/simon-shiny-order-21]
     paths: ['tools/CHTOrder21/**', '.github/workflows/cht-order-21.yml']
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   generate:
     runs-on: windows-latest
@@ -16,9 +17,16 @@ jobs:
         core: [fallback, source]
     env:
       CHS_CORE_MODE: ${{ matrix.core }}
+      ORDER_INPUT: ${{ github.workspace }}/order-input
       ORDER_OUTPUT: ${{ github.workspace }}/order-output
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Simon-CHT21-fallback
+          run-id: 46278637819
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: order-input
       - uses: actions/checkout@v4
         if: matrix.core == 'source'
         with:
@@ -44,7 +52,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: CHT-Order21-${{ matrix.core }}-verified-only
+          name: Simon-Shiny21-${{ matrix.core }}-verified-only
           path: order-output/
           if-no-files-found: error
           retention-days: 14
