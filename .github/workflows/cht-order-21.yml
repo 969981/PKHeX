@@ -1,0 +1,50 @@
+name: CHT Order 21 native PKM generation
+on:
+  push:
+    branches: [ci/cht-order-21-20261129]
+    paths: ['tools/CHTOrder21/**', '.github/workflows/cht-order-21.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        core: [fallback, source]
+    env:
+      CHS_CORE_MODE: ${{ matrix.core }}
+      ORDER_OUTPUT: ${{ github.workspace }}/order-output
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: matrix.core == 'source'
+        with:
+          repository: kwsch/PKHeX
+          ref: bfe89c74a3f5265805e364b79bc04ad38ebbc5ea
+          path: upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: 969981/PKHeX-Plugins_CHS
+          ref: develop
+          path: ${{ matrix.core == 'source' && 'upstream/PKHeX-Plugins/PKHeX-Plugins_CHS' || 'plugin' }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Generate and verify all 21 requested PKM
+        shell: pwsh
+        run: |
+          $plugin = if ('${{ matrix.core }}' -eq 'source') { 'upstream/PKHeX-Plugins/PKHeX-Plugins_CHS' } else { 'plugin' }
+          New-Item -ItemType Directory -Force $env:ORDER_OUTPUT | Out-Null
+          Copy-Item tools/CHTOrder21/ChtOrder21Generation.cs "$plugin/AutoModTests/"
+          dotnet test "$plugin/AutoModTests/AutoModTests.csproj" -c Release --filter "FullyQualifiedName~ChtOrder21Generation" --logger "trx;LogFileName=results.trx" --results-directory "$env:ORDER_OUTPUT" 2>&1 | Tee-Object "$env:ORDER_OUTPUT/build-and-test.log"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CHT-Order21-${{ matrix.core }}-verified-only
+          path: order-output/
+          if-no-files-found: error
+          retention-days: 14
