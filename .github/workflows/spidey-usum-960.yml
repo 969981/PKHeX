@@ -38,6 +38,7 @@ jobs:
           using System.Collections.Generic;
           using System.Threading;
           using System.Text;
+          using System.Buffers.Binary;
           using PKHeX.Core;
           using PKHeX.Core.AutoMod;
           
@@ -58,12 +59,24 @@ jobs:
           void Pack(SaveFile sav, List<PKM> entries, string output){
            if(entries.Count!=960 || entries.Select(p=>p.Species).Distinct().Count()!=807 || sav.SlotCount!=960 || sav.Version!=GameVersion.US || sav.TID16!=tid || sav.SID16!=sid) throw new Exception("Save or coverage mismatch");
            for(int i=0;i<960;i++)sav.SetBoxSlotAtIndex(entries[i].Clone(),i,EntityImportSettings.None);
+           // Blank SAV7 constructors omit metadata needed by SaveUtil format detection.
+           if(sav is SAV_BEEF beef){
+             int footer=sav.Data.Length-0x200;
+             if(BinaryPrimitives.ReadUInt32LittleEndian(sav.Data[(footer+0x10)..])!=0x42454546){
+               BinaryPrimitives.WriteUInt32LittleEndian(sav.Data[(footer+0x10)..],0x42454546);
+               foreach(var block in beef.AllBlocks){
+                 int offset=footer+0x14+(int)block.ID*8;
+                 BinaryPrimitives.WriteUInt32LittleEndian(sav.Data[offset..],(uint)block.Length);
+                 BinaryPrimitives.WriteUInt16LittleEndian(sav.Data[(offset+4)..],(ushort)block.ID);
+               }
+             }
+           }
            var data=sav.Write();
            var check=SaveUtil.GetSaveFile(data);
-           if(check==null || !check.ChecksumsValid || check.TID16!=tid || check.SID16!=sid || check.OT!=sav.OT)throw new Exception("Save readback error");
+           if(check==null || !check.ChecksumsValid || check.TID16!=tid || check.SID16!=sid || check.OT!=sav.OT)throw new Exception($"Save readback error: type={check?.GetType().Name} checksum={check?.ChecksumInfo} OT={check?.OT} ID={check?.TID16}/{check?.SID16}");
            for(int i=0;i<960;i++){
            var p=check.BoxData[i];var e=entries[i];
-           if(!Valid(p)||p.Species!=e.Species||p.Form!=e.Form||p.PID!=e.PID||p.ID32!=e.ID32||p.IsShiny!=e.IsShiny||IV(p)!=IV(e)||p.Nature!=e.Nature)throw new Exception("Slot verification failed: "+i);
+           if(!Valid(p)||p.Species!=e.Species||p.Form!=e.Form||p.PID!=e.PID||p.ID32!=e.ID32||p.IsShiny!=e.IsShiny||IV(p)!=IV(e)||p.Nature!=e.Nature||p.Language!=e.Language||p.HeldItem!=e.HeldItem||p.Move1!=e.Move1||p.Move2!=e.Move2||p.Move3!=e.Move3||p.Move4!=e.Move4||p.EV_HP!=e.EV_HP||p.EV_ATK!=e.EV_ATK||p.EV_DEF!=e.EV_DEF||p.EV_SPA!=e.EV_SPA||p.EV_SPD!=e.EV_SPD||p.EV_SPE!=e.EV_SPE||p.IV_HP!=e.IV_HP||p.IV_ATK!=e.IV_ATK||p.IV_DEF!=e.IV_DEF||p.IV_SPA!=e.IV_SPA||p.IV_SPD!=e.IV_SPD||p.IV_SPE!=e.IV_SPE)throw new Exception("Slot verification failed: "+i);
            }
            File.WriteAllBytes(output,data.ToArray());
           }
