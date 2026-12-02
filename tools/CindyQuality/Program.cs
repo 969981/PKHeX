@@ -174,7 +174,7 @@ static void Pack(string template,string collection,string output,bool bag,int li
     if(empty.Length==0)throw new IOException("No safe empty slots");
     int part=0;using var log=new StreamWriter(Path.Combine(output,"packing.tsv"));
     log.WriteLine("Part\tImported\tOriginalOccupied\tStatus");
-    var old=Enumerable.Range(0,sav.SlotCount).Select(i=>sav.GetBoxSlotAtIndex(i)).Where(p=>p.Species!=0).Select(Digest).ToArray();
+    var old=Enumerable.Range(0,sav.SlotCount).Select(i=>sav.GetBoxSlotAtIndex(i)).Where(p=>p.Species!=0).Select(p=>Digest(p)).ToArray();
     var party=Enumerable.Range(0,sav.PartyCount).Select(i=>Digest(sav.GetPartySlotAtIndex(i))).ToArray();
     foreach(var chunk in entries.Chunk(empty.Length))
     {
@@ -194,7 +194,7 @@ static void Pack(string template,string collection,string output,bool bag,int li
         var expectedBag=bag?FillBag(copy,Path.Combine(dir,"inventory.tsv")):new Dictionary<ushort,int>();
         var data=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray())??throw new IOException("Save readback failed");
         if(!read.ChecksumsValid||read.Version!=sav.Version||read.OT!=sav.OT||read.Gender!=sav.Gender||read.ID32!=sav.ID32||read.Language!=sav.Language)throw new IOException("Carrier identity changed");
-        var actual=Enumerable.Range(0,read.SlotCount).Select(i=>read.GetBoxSlotAtIndex(i)).Where(p=>p.Species!=0).Select(Digest).Order().ToArray();
+        var actual=Enumerable.Range(0,read.SlotCount).Select(i=>read.GetBoxSlotAtIndex(i)).Where(p=>p.Species!=0).Select(p=>Digest(p)).Order().ToArray();
         if(!actual.SequenceEqual(old.Concat(added).Order()))throw new IOException("Existing or inserted box data changed on serialization");
         if(!Enumerable.Range(0,read.PartyCount).Select(i=>Digest(read.GetPartySlotAtIndex(i))).SequenceEqual(party))throw new IOException("Original party changed");
         foreach(var pair in expectedBag)
