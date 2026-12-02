@@ -1,0 +1,128 @@
+name: Cindy V5 manifest identity and cross-batch selection
+on:
+  push:
+    branches: [ci/cindy-switch-merge-v5]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CindyQuality/CindyQuality.csproj -c Release -r linux-x64 --self-contained true -o cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cindy-MergeV5-Linux-x64
+          path: cli/
+  native-key:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [SW, SH, SL, VL]
+        group: [A-Normal, B-Shiny]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-MergeV5-Linux-x64
+          path: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-Switch-Wave2-${{ matrix.version }}-max-CANDIDATES
+          run-id: 46800463350
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Validate manifest keys and simulate full collection packing
+        run: |
+          set -euo pipefail
+          chmod +x cli/CindyQuality
+          cli/CindyQuality merge baseline '${{ matrix.group }}' max merged
+          cat merged/STATUS.txt
+          cli/CindyQuality smoke-clean ${{ matrix.version }} "merged/selected/${{ matrix.group }}" smoke-output
+          cat smoke-output/packed/clear-audit.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-MergeV5-${{ matrix.version }}-${{ matrix.group }}
+          path: |
+            merged/
+            smoke-output/
+          if-no-files-found: warn
+  cross-run:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: PLA-alpha-shiny
+            base: PLA-alpha-max
+            quality: PLA-alpha-max
+            group: E-Alpha/Shiny
+            mode: max
+          - key: PLA-nonalpha-shiny
+            base: PLA-nonalpha-max
+            quality: PLA-nonalpha-max
+            group: F-NonAlpha/Shiny
+            mode: max
+          - key: ZA-alpha-max-normal
+            base: ZA-alpha-max
+            quality: ZA-alpha-max
+            group: E-Alpha/Normal
+            mode: max
+          - key: ZA-alpha-max-shiny
+            base: ZA-alpha-max
+            quality: ZA-alpha-max
+            group: E-Alpha/Shiny
+            mode: max
+          - key: ZA-alpha-low-normal
+            base: ZA-alpha-low
+            quality: ZA-alpha-low
+            group: E-Alpha/Normal
+            mode: low
+          - key: ZA-alpha-low-shiny
+            base: ZA-alpha-low
+            quality: ZA-alpha-low
+            group: E-Alpha/Shiny
+            mode: low
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-MergeV5-Linux-x64
+          path: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-Switch-AlphaV1-${{ matrix.base }}-CANDIDATES
+          run-id: 46803747617
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-QualityV4-${{ matrix.quality }}
+          run-id: 46821005382
+          github-token: ${{ github.token }}
+          path: batch1
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-QualityV4-${{ matrix.quality }}
+          run-id: 46821908525
+          github-token: ${{ github.token }}
+          path: batch2
+      - name: Merge and verify both independent runs
+        run: |
+          set -euo pipefail
+          chmod +x cli/CindyQuality
+          cli/CindyQuality merge baseline '${{ matrix.group }}' ${{ matrix.mode }} result batch1 batch2
+          cat result/STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-MergeV5-${{ matrix.key }}
+          path: result/
+          if-no-files-found: warn
