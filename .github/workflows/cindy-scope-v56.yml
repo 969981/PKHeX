@@ -1,0 +1,64 @@
+name: Cindy V5.6 encounter evidence and quality audit
+on:
+  push:
+    branches: [ci/cindy-switch-merge-v5]
+    paths:
+      - .github/workflows/cindy-scope-v56.yml
+      - tools/CindyQuality/audit_shiny_scope.py
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [SW, SH, SL, VL, PLA-alpha, PLA-nonalpha]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-ShinyV55-${{ matrix.game }}
+          run-id: 46835033191
+          github-token: ${{ github.token }}
+          path: source
+      - run: python3 tools/CindyQuality/audit_shiny_scope.py source audit '${{ matrix.game }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cindy-ScopeV56-${{ matrix.game }}
+          path: audit/
+  aggregate:
+    needs: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Cindy-ScopeV56-*
+          path: audits
+      - name: Aggregate evidence without counting cross-game targets as unique species
+        run: |
+          python3 - <<'PY'
+          import json
+          from collections import Counter
+          from pathlib import Path
+          files=sorted(Path('audits').rglob('summary.json'))
+          assert len(files)==6
+          games=[json.loads(p.read_text()) for p in files]
+          counts=Counter()
+          reasons=Counter()
+          for g in games:
+              counts.update(g['counts'])
+              reasons.update(g['review_reasons'])
+          assert sum(g['targets'] for g in games)==sum(counts[k] for k in ['SELECTED','REVIEW_REQUIRED','UNRESOLVED'])
+          result={'games':games,'total_collection_targets':sum(g['targets'] for g in games),'counts':dict(counts),'review_reasons':dict(reasons),'global_lock_proven':0}
+          Path('combined.json').write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cindy-ScopeV56-Combined
+          path: |
+            combined.json
+            audits/
