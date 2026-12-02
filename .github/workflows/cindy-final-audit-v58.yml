@@ -1,0 +1,103 @@
+name: Cindy V5.8 independent entity readback and move repair
+on:
+  push:
+    branches: [ci/cindy-switch-merge-v5]
+    paths:
+      - .github/workflows/cindy-final-audit-v58.yml
+      - tools/CindyQuality/CindyFinalAudit.cs
+      - tools/CindyQuality/Program.cs
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CindyQuality/CindyQuality.csproj -c Release -r linux-x64 --self-contained true -o cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cindy-FinalAuditV58-CLI
+          path: cli/
+  readback:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: SW
+            version: SW
+            pack: true
+          - key: SH
+            version: SH
+            pack: true
+          - key: SL
+            version: SL
+            pack: true
+          - key: VL
+            version: VL
+            pack: true
+          - key: PLA-alpha
+            version: PLA
+            pack: false
+          - key: PLA-nonalpha
+            version: PLA
+            pack: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-FinalAuditV58-CLI
+          path: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-PreferredV57-${{ matrix.key }}
+          run-id: 46837479659
+          github-token: ${{ github.token }}
+          path: source
+      - run: |
+          chmod +x cli/CindyQuality
+          cli/CindyQuality audit-preferred source ${{ matrix.version }} audit
+      - if: matrix.pack
+        run: |
+          cli/CindyQuality smoke-clean ${{ matrix.version }} source/collection/B-Shiny smoke
+          cat smoke/packed/clear-audit.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-FinalAuditV58-${{ matrix.key }}
+          path: |
+            audit/
+            smoke/
+  moves:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        key: [SH, SL, VL]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-FinalAuditV58-CLI
+          path: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-ShinyV55-${{ matrix.key }}
+          run-id: 46835033191
+          github-token: ${{ github.token }}
+          path: source
+      - run: |
+          chmod +x cli/CindyQuality
+          cli/CindyQuality repair-moves source result
+          grep -q 'Targeted=1 ' result/STATUS.txt
+          cat result/move-recovery.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-MovesV58-${{ matrix.key }}
+          path: result/
