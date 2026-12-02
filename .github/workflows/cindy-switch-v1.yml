@@ -1,7 +1,7 @@
-name: Cindy Switch V2 strict native candidate generation
+name: Cindy Switch Alpha V1 native candidate generation
 on:
   push:
-    branches: [ci/cindy-switch-native-v2]
+    branches: [ci/cindy-switch-alpha-v1]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: [GP, GE]
+        game: [PLA, ZA]
+        alpha: [alpha, nonalpha]
         level: [low, max]
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +51,10 @@ jobs:
           $pattern = [regex]::Escape($sig) + '\s*\{'
           if ([regex]::Matches($s, $pattern).Count -ne 1) { throw 'Strict native patch anchor mismatch' }
           $s = [regex]::Replace($s, $pattern, { param($m) $m.Value + "`n        if (System.Environment.GetEnvironmentVariable(`"CINDY_STRICT_NATIVE`") == `"1`") return [destVer];" })
+          $alphaAnchor = '        var requestedCriteria = GetRequestedCriteria(set, template.PersonalInfo, mutations);'
+          if (-not $s.Contains($alphaAnchor)) { throw 'Alpha encounter filter anchor mismatch' }
+          $alphaFilter = '        if (System.Environment.GetEnvironmentVariable("CINDY_ALPHA_MODE") is string alphaMode && (alphaMode is "alpha" or "nonalpha")) encounters = encounters.Where(e => (e is IAlphaReadOnly a && a.IsAlpha) == (alphaMode == "alpha"));'
+          $s = $s.Replace($alphaAnchor, $alphaFilter + "`n" + $alphaAnchor)
           Set-Content $p $s -Encoding utf8
       - name: Build candidate CLI
         shell: pwsh
@@ -59,6 +64,7 @@ jobs:
       - name: Generate native and event candidates
         env:
           CINDY_STRICT_NATIVE: '1'
+          CINDY_ALPHA_MODE: ${{ matrix.alpha }}
         shell: pwsh
         run: |
           dotnet run --no-build --project tools/CindySwitch/CindySwitch.csproj -c Release -- ${{ matrix.game }} ${{ matrix.level }} output 2>&1 | Tee-Object generation.log
@@ -66,7 +72,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Cindy-Switch-NativeV2-${{ matrix.game }}-${{ matrix.level }}-CANDIDATES
+          name: Cindy-Switch-AlphaV1-${{ matrix.game }}-${{ matrix.alpha }}-${{ matrix.level }}-CANDIDATES
           path: |
             output/
             build.log
