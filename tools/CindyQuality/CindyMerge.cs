@@ -6,6 +6,8 @@ internal static class CindyMerge
     internal static uint Argument(PKM p) => p.Species==(ushort)Species.Alcremie && p is IFormArgument a ? a.FormArgument : 0;
     internal static string Key(PKM p) => $"{p.Species:D4}-{p.Form:D2}-{Argument(p):D2}";
     static bool Alpha(PKM p)=>p is IAlphaReadOnly a && a.IsAlpha;
+    static string IVs(PKM p)=>$"{p.IV_HP},{p.IV_ATK},{p.IV_DEF},{p.IV_SPA},{p.IV_SPD},{p.IV_SPE}";
+    static string MoveSet(PKM p)=>$"{p.Move1},{p.Move2},{p.Move3},{p.Move4}";
     static int IV(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
     static bool Valid(PKM p)=>p.ChecksumValid && !p.IsEgg && new LegalityAnalysis(p).Valid;
     static bool Same(PKM p,PKM q)=>Key(p)==Key(q)&&p.Context==q.Context&&p.Version==q.Version&&p.ID32==q.ID32&&p.OriginalTrainerName==q.OriginalTrainerName&&p.OriginalTrainerGender==q.OriginalTrainerGender&&p.Language==q.Language&&Alpha(p)==Alpha(q);
@@ -39,7 +41,7 @@ internal static class CindyMerge
             var g=row["Collection"];var key=row["Key"];bool isPending=shiny&&g==pending;
             if(g!=group&&!isPending)continue;
             var p=Read(Locate(root,g,key));
-            if(!Valid(p)||Key(p)!=key||p.IsShiny!=(shiny&&!isPending)|| (mode=="max"&&p.CurrentLevel!=100))throw new IOException("Baseline mismatch "+g+"/"+key);
+            if(!Valid(p)||Key(p)!=key||p.IsShiny!=(shiny&&!isPending)|| (mode=="max"&&p.CurrentLevel!=100)||row["Origin"]!=p.Version.ToString()||row["ID32"]!=p.ID32.ToString()||row["OT"]!=p.OriginalTrainerName||row["OTGender"]!=p.OriginalTrainerGender.ToString()||row["Language"]!=p.Language.ToString())throw new IOException("Baseline mismatch "+g+"/"+key);
             if(group.StartsWith("E-Alpha/")&&!Alpha(p)||group.StartsWith("F-NonAlpha/")&&Alpha(p))throw new IOException("Alpha mismatch "+key);
             if(!Enum.TryParse<Nature>(row["RecommendedNature"],out var nature))throw new IOException("Invalid recommended nature "+key);
             var candidates=new List<Candidate>();
@@ -70,7 +72,7 @@ internal static class CindyMerge
             }
         }
         using var report=new StreamWriter(Path.Combine(output,"selection.tsv"));
-        report.WriteLine("Key\tGroup\tStatus\tSource\tPool\tOldNature\tNewNature\tPreferredNature\tOldIV\tNewIV\tOldLevel\tNewLevel\tMovesPreserved\tBuildPreserved\tSHA256");
+        report.WriteLine("Key\tGroup\tStatus\tSource\tPool\tOldNature\tNewNature\tPreferredNature\tOldIV\tNewIV\tOldLevel\tNewLevel\tMovesPreserved\tBuildPreserved\tSHA256\tOldIVs\tNewIVs\tOldMoves\tNewMoves\tOldBall\tNewBall");
         int selected=0,review=0,unresolved=0,improved=0,retained=0;
         var selectedDir=Path.Combine(output,"selected",group);var reviewDir=Path.Combine(output,"review",group);
         Directory.CreateDirectory(selectedDir);Directory.CreateDirectory(reviewDir);
@@ -78,12 +80,12 @@ internal static class CindyMerge
         {
             var b=t.Baseline;
             bool NoDowngrade(PKM p)=>IV(p)>=IV(b)&&(b.Nature!=t.Nature||p.Nature==t.Nature)&&Moves(p,b)==4&&Build(p,b)&&p.CurrentLevel<=b.CurrentLevel;
-            Candidate? Rank(IEnumerable<Candidate> pool)=>pool.OrderBy(c=>mode=="low"?c.P.CurrentLevel:0).ThenByDescending(c=>c.P.Nature==t.Nature).ThenByDescending(c=>IV(c.P)).ThenByDescending(c=>Moves(c.P,b)).ThenByDescending(c=>Build(c.P,b)).ThenBy(c=>c.Digest,StringComparer.Ordinal).ThenBy(c=>c.Source,StringComparer.Ordinal).FirstOrDefault();
+            Candidate? Rank(IEnumerable<Candidate> pool)=>pool.OrderBy(c=>mode=="low"?c.P.CurrentLevel:0).ThenByDescending(c=>c.P.Nature==t.Nature).ThenByDescending(c=>IV(c.P)).ThenByDescending(c=>Moves(c.P,b)).ThenByDescending(c=>Build(c.P,b)).ThenByDescending(c=>c.P.Ball==b.Ball).ThenByDescending(c=>c.Source=="baseline").ThenBy(c=>c.Digest,StringComparer.Ordinal).ThenBy(c=>c.Source,StringComparer.Ordinal).FirstOrDefault();
             var best=Rank(t.Candidates.Where(c=>NoDowngrade(c.P)));
             var alternative=Rank(t.Candidates.Where(c=>!NoDowngrade(c.P)));
             if(best is not null){Write(best,selectedDir);selected++;if(best.Source=="baseline")retained++;else improved++;Log(best,"SELECTED");}
             else if(alternative is not null){review++;Write(alternative,reviewDir);Log(alternative,"REVIEW_REQUIRED");}
-            else{unresolved++;report.WriteLine($"{key}\t{group}\tUNRESOLVED\t-\t0");}
+            else{unresolved++;report.WriteLine($"{key}\t{group}\tUNRESOLVED\t-\t0\t{b.Nature}\t-\t{t.Nature}\t{IV(b)}\t-\t{b.CurrentLevel}\t-\t-\t-\t-\t{IVs(b)}\t-\t{MoveSet(b)}\t-\t{b.Ball}\t-");}
             if(best is not null&&alternative is not null){Write(alternative,reviewDir);Log(alternative,"ALTERNATIVE_NOT_PROMOTED");}
             void Write(Candidate c,string dest)
             {
@@ -91,7 +93,7 @@ internal static class CindyMerge
                 if(read is null||!Valid(read)||!Same(read,c.P)||read.IsShiny!=shiny||!Bytes(read).SequenceEqual(bytes))throw new IOException("Readback failed "+key);
                 File.WriteAllBytes(Path.Combine(dest,key+"."+c.P.GetType().Name.ToLowerInvariant()),bytes);
             }
-            void Log(Candidate c,string status)=>report.WriteLine($"{key}\t{group}\t{status}\t{c.Source}\t{t.Candidates.Count}\t{b.Nature}\t{c.P.Nature}\t{t.Nature}\t{IV(b)}\t{IV(c.P)}\t{b.CurrentLevel}\t{c.P.CurrentLevel}\t{Moves(c.P,b)}\t{Build(c.P,b)}\t{c.Digest}");
+            void Log(Candidate c,string status)=>report.WriteLine($"{key}\t{group}\t{status}\t{c.Source}\t{t.Candidates.Count}\t{b.Nature}\t{c.P.Nature}\t{t.Nature}\t{IV(b)}\t{IV(c.P)}\t{b.CurrentLevel}\t{c.P.CurrentLevel}\t{Moves(c.P,b)}\t{Build(c.P,b)}\t{c.Digest}\t{IVs(b)}\t{IVs(c.P)}\t{MoveSet(b)}\t{MoveSet(c.P)}\t{b.Ball}\t{c.P.Ball}");
         }
         var summary=$"Group={group} Mode={mode} Targets={targets.Count} Selected={selected} Improved={improved} Retained={retained} ReviewOnly={review} Unresolved={unresolved} AcceptedBatch={accepted} DuplicateBytes={duplicate} Rejected={rejected}";
         if(selected+review+unresolved!=targets.Count)throw new IOException("Coverage mismatch");
