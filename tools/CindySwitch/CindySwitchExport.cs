@@ -54,6 +54,39 @@ public static class CindySwitchExport
         Console.WriteLine($"STRICT_NATIVE={Environment.GetEnvironmentVariable("CINDY_STRICT_NATIVE")} version={version} low={low}");
         var normal=new Dictionary<(ushort,byte,uint),PKM>();
         var shiny=new Dictionary<(ushort,byte,uint),PKM>();
+        var seeded=Environment.GetEnvironmentVariable("CINDY_SEED_ROOT");
+        if(!string.IsNullOrWhiteSpace(seeded))
+        {
+            if(low)throw new InvalidOperationException("Seeded ordinary export requires max mode; derive low separately.");
+            foreach(var manifest in Directory.GetFiles(seeded,"manifest.tsv",SearchOption.AllDirectories))
+            {
+                var baseDir=Path.GetDirectoryName(manifest)!;
+                var lines=File.ReadAllLines(manifest);
+                var columns=lines[0].Split('\t');
+                foreach(var line in lines.Skip(1))
+                {
+                    var cells=line.Split('\t');
+                    if(cells.Length!=columns.Length)throw new IOException("Seed manifest width mismatch");
+                    string Get(string col)=>cells[Array.IndexOf(columns,col)];
+                    var group=Get("Collection");
+                    if(group is not ("E-Alpha/Normal" or "E-Alpha/Shiny" or "F-NonAlpha/Normal" or "F-NonAlpha/Shiny"))continue;
+                    var key=Get("Key");
+                    var path=Directory.GetFiles(Path.Combine(baseDir,group),key+".*").Single();
+                    var p=EntityFormat.GetFromBytes(File.ReadAllBytes(path),save.Context)??throw new IOException("Unreadable seed");
+                    bool wantShiny=group.EndsWith("/Shiny");
+                    if(!p.ChecksumValid||p.IsEgg||!Valid(p,save)||!Own(p,save)||p.IsShiny!=wantShiny||p.CurrentLevel!=100||p.Language!=(int)LanguageID.ChineseS||Key(p.Species,p.Form,Argument(p))!=key||p is not IAlphaReadOnly a||a.IsAlpha!=group.StartsWith("E-Alpha/"))
+                        throw new IOException("Invalid seed "+group+"/"+key);
+                    var map=wantShiny?shiny:normal;
+                    var k=(p.Species,p.Form,Argument(p));
+                    int Score(PKM q)=>q.Nature==LivingDexRecommendedBuild.GetProfile(q).Nature?1:0;
+                    bool Prefer(PKM q,PKM prior)=>(Score(q),IVTotal(q),!((IAlphaReadOnly)q).IsAlpha).CompareTo((Score(prior),IVTotal(prior),!((IAlphaReadOnly)prior).IsAlpha))>0;
+                    if(!map.TryGetValue(k,out var prior)||Prefer(p,prior))map[k]=p;
+                }
+            }
+            if(normal.Count==0||shiny.Count==0)throw new IOException("Seeded collection missing normal or shiny targets");
+            Console.WriteLine($"Seeded ordinary union: Normal={normal.Count} Shiny={shiny.Count}");
+        }
+        else
         foreach(var wantShiny in new[]{false,true})
         {
             var group=wantShiny?"B-Shiny":"A-Normal";
