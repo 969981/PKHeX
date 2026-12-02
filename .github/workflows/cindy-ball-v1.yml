@@ -1,0 +1,66 @@
+name: Cindy Switch Ball V1 legality audit
+on:
+  push:
+    branches: [ci/cindy-switch-ball-v1]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ball-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - run: 46798669506
+            artifact: Cindy-Switch-V1-GE-max-CANDIDATES
+            key: GE-max
+          - run: 46798669506
+            artifact: Cindy-Switch-V1-GE-low-CANDIDATES
+            key: GE-low
+          - run: 46798669506
+            artifact: Cindy-Switch-V1-PLA-max-CANDIDATES
+            key: PLA-max
+          - run: 46800463350
+            artifact: Cindy-Switch-Wave2-SH-max-CANDIDATES
+            key: SH-max
+          - run: 46800463350
+            artifact: Cindy-Switch-Wave2-SW-max-CANDIDATES
+            key: SW-max
+          - run: 46800463350
+            artifact: Cindy-Switch-Wave2-BD-max-CANDIDATES
+            key: BD-max
+          - run: 46800463350
+            artifact: Cindy-Switch-Wave2-SP-max-CANDIDATES
+            key: SP-max
+          - run: 46800463350
+            artifact: Cindy-Switch-Wave2-VL-max-CANDIDATES
+            key: VL-max
+          - run: 46801696414
+            artifact: Cindy-Switch-NativeV2-GP-low-CANDIDATES
+            key: GP-low
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: source-artifact
+      - name: Apply legal color-matched Apricorn priority
+        run: dotnet run --project tools/CindyBallAudit/CindyBallAudit.csproj -c Release -- source-artifact ball-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-Switch-BallV1-${{ matrix.key }}-CANDIDATES
+          path: ball-output/
+          if-no-files-found: warn
+          retention-days: 14
