@@ -1,13 +1,13 @@
-name: Cindy Switch V1 native candidate generation
+name: Cindy Switch Wave 2 native candidate generation
 on:
   push:
-    branches: [ci/cindy-switch-collections-v1]
+    branches: [ci/cindy-switch-wave2]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: cindy-switch-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   candidate:
     runs-on: windows-latest
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: [GE, PLA]
+        game: [SW, SH, SL, VL, BD, SP, ZA]
         level: [low, max]
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Cindy-Switch-V1-${{ matrix.game }}-${{ matrix.level }}-CANDIDATES
+          name: Cindy-Switch-Wave2-${{ matrix.game }}-${{ matrix.level }}-CANDIDATES
           path: |
             output/
             build.log
