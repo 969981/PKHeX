@@ -126,3 +126,122 @@ jobs:
           name: Cindy-MergeV5-${{ matrix.key }}
           path: result/
           if-no-files-found: warn
+
+  minimum-level:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: GE-low-normal
+            base: Cindy-Switch-NativeV2-GE-low-CANDIDATES
+            run: 46801696414
+            quality: GE-low
+            group: A-Normal
+            extra: false
+          - key: GE-low-shiny
+            base: Cindy-Switch-NativeV2-GE-low-CANDIDATES
+            run: 46801696414
+            quality: GE-low
+            group: B-Shiny
+            extra: false
+          - key: GP-low-normal
+            base: Cindy-Switch-NativeV2-GP-low-CANDIDATES
+            run: 46801696414
+            quality: GP-low
+            group: A-Normal
+            extra: false
+          - key: GP-low-shiny
+            base: Cindy-Switch-NativeV2-GP-low-CANDIDATES
+            run: 46801696414
+            quality: GP-low
+            group: B-Shiny
+            extra: false
+          - key: PLA-alpha-low-normal
+            base: Cindy-Switch-AlphaV1-PLA-alpha-low-CANDIDATES
+            run: 46803747617
+            quality: PLA-alpha-min
+            group: E-Alpha/Normal
+            extra: false
+          - key: PLA-nonalpha-low-normal
+            base: Cindy-Switch-AlphaV1-PLA-nonalpha-low-CANDIDATES
+            run: 46803747617
+            quality: PLA-nonalpha-min
+            group: F-NonAlpha/Normal
+            extra: false
+          - key: ZA-alpha-joint-low-normal
+            base: Cindy-Switch-AlphaV1-ZA-alpha-low-CANDIDATES
+            run: 46803747617
+            quality: ZA-alpha-min
+            group: E-Alpha/Normal
+            extra: true
+          - key: PLA-alpha-low-shiny
+            base: Cindy-Switch-AlphaV1-PLA-alpha-low-CANDIDATES
+            run: 46803747617
+            quality: PLA-alpha-min
+            group: E-Alpha/Shiny
+            extra: false
+          - key: PLA-nonalpha-low-shiny
+            base: Cindy-Switch-AlphaV1-PLA-nonalpha-low-CANDIDATES
+            run: 46803747617
+            quality: PLA-nonalpha-min
+            group: F-NonAlpha/Shiny
+            extra: false
+          - key: ZA-alpha-joint-low-shiny
+            base: Cindy-Switch-AlphaV1-ZA-alpha-low-CANDIDATES
+            run: 46803747617
+            quality: ZA-alpha-min
+            group: E-Alpha/Shiny
+            extra: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-MergeV5-Linux-x64
+          path: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.base }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-QualityV4-${{ matrix.quality }}
+          run-id: 46821005382
+          github-token: ${{ github.token }}
+          path: batch1
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-QualityV4-${{ matrix.quality }}
+          run-id: 46821908525
+          github-token: ${{ github.token }}
+          path: batch2
+      - uses: actions/download-artifact@v4
+        if: matrix.extra
+        with:
+          name: Cindy-QualityV4-ZA-alpha-low
+          run-id: 46821005382
+          github-token: ${{ github.token }}
+          path: batch3
+      - uses: actions/download-artifact@v4
+        if: matrix.extra
+        with:
+          name: Cindy-QualityV4-ZA-alpha-low
+          run-id: 46821908525
+          github-token: ${{ github.token }}
+          path: batch4
+      - name: Merge level and nature candidates
+        run: |
+          set -euo pipefail
+          chmod +x cli/CindyQuality
+          batches=(batch1 batch2)
+          if [ -d batch3 ]; then batches+=(batch3 batch4); fi
+          cli/CindyQuality merge baseline '${{ matrix.group }}' low result "${batches[@]}"
+          cat result/STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-MergeV5-${{ matrix.key }}
+          path: result/
+          if-no-files-found: warn
