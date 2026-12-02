@@ -2,7 +2,9 @@ using PKHeX.Core;
 using System.Security.Cryptography;
 
 EncounterEvent.RefreshMGDB();
-if(args.Length>=5 && args[0]=="merge") CindyMerge.Run(args[1],args[2],args[3],args[4],args.Skip(5).ToArray());
+if(args.Length==4 && args[0]=="audit-preferred") CindyFinalAudit.Audit(args[1],args[2],args[3]);
+else if(args.Length==3 && args[0]=="repair-moves") CindyFinalAudit.RepairMoves(args[1],args[2]);
+else if(args.Length>=5 && args[0]=="merge") CindyMerge.Run(args[1],args[2],args[3],args[4],args.Skip(5).ToArray());
 else if(args.Length==4 && args[0]=="repair") Repair(args[1],args[2],args[3]);
 else if(args.Length==4 && args[0]=="pack") Pack(args[1],args[2],args[3],false);
 else if(args.Length==4 && args[0]=="pack-clean") Pack(args[1],args[2],args[3],false,clean:true);
