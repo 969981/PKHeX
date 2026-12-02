@@ -29,7 +29,7 @@ public static class CindySwitchExport
             throw new InvalidOperationException("Serialized individual readback failed: "+group+"/"+key);
         File.WriteAllBytes(Path.Combine(dir,key+"."+p.GetType().Name.ToLowerInvariant()),bytes);
         var preferred=LivingDexRecommendedBuild.GetProfile(p).Nature;
-        log.WriteLine($"{group}\t{key}\t{status}\t{p.Version}\t{p.Species}\t{p.Form}\t{p.CurrentLevel}\t{p.MetLevel}\t{p.IsShiny}\t{p.Language}\t{p.OriginalTrainerName}\t{p.OriginalTrainerGender}\t{p.ID32}\t{p.Nature}\t{preferred}\t{IVTotal(p)}\t{p.IV_HP},{p.IV_ATK},{p.IV_DEF},{p.IV_SPA},{p.IV_SPD},{p.IV_SPE}\t{p.Move1},{p.Move2},{p.Move3},{p.Move4}\t{p.EV_HP},{p.EV_ATK},{p.EV_DEF},{p.EV_SPA},{p.EV_SPD},{p.EV_SPE}\t{p.HeldItem}");
+        log.WriteLine($"{group}\t{key}\t{status}\t{p.Version}\t{p.Species}\t{p.Form}\t{p.CurrentLevel}\t{p.MetLevel}\t{p.IsShiny}\t{p.Language}\t{p.OriginalTrainerName}\t{p.OriginalTrainerGender}\t{p.ID32}\t{p.Nature}\t{preferred}\t{IVTotal(p)}\t{p.IV_HP},{p.IV_ATK},{p.IV_DEF},{p.IV_SPA},{p.IV_SPD},{p.IV_SPE}\t{p.Move1},{p.Move2},{p.Move3},{p.Move4}\t{p.EV_HP},{p.EV_ATK},{p.EV_DEF},{p.EV_SPA},{p.EV_SPD},{p.EV_SPE}\t{p.HeldItem}\t{(p is IAlphaReadOnly a ? a.IsAlpha.ToString() : "NA")}\t{new LegalityAnalysis(p).EncounterMatch.GetType().Name}\t{new LegalityAnalysis(p).EncounterMatch.Shiny}");
         log.Flush();
     }
     public static void Run(GameVersion version,bool low,string root)
@@ -39,7 +39,7 @@ public static class CindySwitchExport
         save.OT="Cindy"; save.Gender=1; save.Language=(int)LanguageID.ChineseS;
         save.DisplayTID=555555;
         using var log=new StreamWriter(Path.Combine(root,"manifest.tsv"));
-        log.WriteLine("Collection\tKey\tStatus\tOrigin\tSpecies\tForm\tLevel\tMetLevel\tShiny\tLanguage\tOT\tOTGender\tID32\tNature\tRecommendedNature\tIVTotal\tIVs\tMoves\tEVs\tItem");
+        log.WriteLine("Collection\tKey\tStatus\tOrigin\tSpecies\tForm\tLevel\tMetLevel\tShiny\tLanguage\tOT\tOTGender\tID32\tNature\tRecommendedNature\tIVTotal\tIVs\tMoves\tEVs\tItem\tAlpha\tEncounterType\tEncounterShiny");
         using var rejected=new StreamWriter(Path.Combine(root,"exceptions.tsv"));
         rejected.WriteLine("Collection\tKey\tReason");
         using var scope=APILegality.EnterSettingsScope();
@@ -52,13 +52,19 @@ public static class CindySwitchExport
         Legalizer.EnableEasterEggs=false;
         EncounterEvent.RefreshMGDB();
         Console.WriteLine($"STRICT_NATIVE={Environment.GetEnvironmentVariable("CINDY_STRICT_NATIVE")} version={version} low={low}");
+        var alphaMode=Environment.GetEnvironmentVariable("CINDY_ALPHA_MODE");
+        bool alphaRun=alphaMode is "alpha" or "nonalpha";
+        bool wantAlpha=alphaMode=="alpha";
+        if(alphaRun && save.Context is not (EntityContext.Gen8a or EntityContext.Gen9a))
+            throw new InvalidOperationException("Alpha collections require PLA or ZA.");
+        var alphaGroup=wantAlpha?"E-Alpha":"F-NonAlpha";
         var normal=new Dictionary<(ushort,byte,uint),PKM>();
         var shiny=new Dictionary<(ushort,byte,uint),PKM>();
         foreach(var wantShiny in new[]{false,true})
         {
-            var group=wantShiny?"B-Shiny":"A-Normal";
+            var group=alphaRun ? alphaGroup+(wantShiny?"/Shiny":"/Normal") : wantShiny?"B-Shiny":"A-Normal";
             var cfg=new LivingDexConfig {
-                IncludeForms=true, SetShiny=wantShiny, UseRecommendedBattleBuild=true,
+                IncludeForms=true, SetShiny=wantShiny, SetAlpha=alphaRun && wantAlpha, UseRecommendedBattleBuild=true,
                 UseRecommendedBattleNature=true, UseRecommendedBattleIVs=true,
                 UseRecommendedBattleEVs=true, UseRecommendedBattleMoves=true,
                 LivingDexTargetGeneration=save.Generation, LivingDexTargetVersion=version,
@@ -69,6 +75,11 @@ public static class CindySwitchExport
             var map=wantShiny?shiny:normal;
             int accepted=0,filtered=0;
             var result=save.GenerateLivingDex(save.Personal,cfg,p=>{
+                if(alphaRun && (p is not IAlphaReadOnly a || a.IsAlpha!=wantAlpha))
+                {
+                    filtered++;
+                    rejected.WriteLine($"{group}\t{p.Species:D4}-{p.Form:D2}\tALPHA_MISMATCH");return;
+                }
                 if(p.IsEgg || !Valid(p,save) || !Own(p,save) || p.Language!=(int)LanguageID.ChineseS || p.IsShiny!=wantShiny) {
                     filtered++;
                     var reason=p.Version!=save.Version?"ORIGIN_"+p.Version:!Own(p,save)?"TRAINER_MISMATCH":p.Language!=(int)LanguageID.ChineseS?"LANGUAGE_MISMATCH":p.IsShiny!=wantShiny?"SHINY_MISMATCH":p.IsEgg?"EGG":"FORMAT_OR_LEGALITY";
@@ -85,18 +96,24 @@ public static class CindySwitchExport
                 if(!map.TryGetValue(k,out var prior) || (low && candidate.CurrentLevel<prior.CurrentLevel) || (candidate.CurrentLevel==prior.CurrentLevel && IVTotal(candidate)>IVTotal(prior))) map[k]=candidate;
             },CancellationToken.None);
             Console.WriteLine($"{group}: accepted={accepted} filtered={filtered} unique={map.Count}");
-            File.WriteAllText(Path.Combine(root,group+"-diagnostics.json"),JsonSerializer.Serialize(result));
+            File.WriteAllText(Path.Combine(root,group.Replace('/','-')+"-diagnostics.json"),JsonSerializer.Serialize(result));
             foreach(var failure in result.FailedTargets)
                 rejected.WriteLine($"{group}\t{failure.Species:D4}-{failure.Form:D2}\tENGINE_TARGET_FAILED");
         }
         foreach(var k in normal.Keys.Concat(shiny.Keys).Distinct().OrderBy(x=>x.Item1).ThenBy(x=>x.Item2))
         {
             var key=Key(k.Item1,k.Item2,k.Item3);
-            if(normal.TryGetValue(k,out var n)) Write(n,save,root,"A-Normal",key,"CANDIDATE",log);
+            if(normal.TryGetValue(k,out var n)) Write(n,save,root,alphaRun?alphaGroup+"/Normal":"A-Normal",key,"CANDIDATE",log);
             else rejected.WriteLine($"A-Normal\t{key}\tNO_NATIVE_NORMAL_CANDIDATE");
-            if(shiny.TryGetValue(k,out var s)) Write(s,save,root,"B-Shiny",key,"CANDIDATE",log);
-            else if(n!=null) { Write(n,save,root,"B-PendingLock",key,"NONSHINY_FALLBACK_REQUIRES_LOCK_PROOF",log); rejected.WriteLine($"B-Shiny\t{key}\tUNRESOLVED_SHINY_NOT_PROVEN_LOCKED"); }
+            if(shiny.TryGetValue(k,out var s)) Write(s,save,root,alphaRun?alphaGroup+"/Shiny":"B-Shiny",key,"CANDIDATE",log);
+            else if(n!=null) { Write(n,save,root,alphaRun?alphaGroup+"/B-PendingLock":"B-PendingLock",key,"NONSHINY_FALLBACK_REQUIRES_LOCK_PROOF",log); rejected.WriteLine($"B-Shiny\t{key}\tUNRESOLVED_SHINY_NOT_PROVEN_LOCKED"); }
             else rejected.WriteLine($"B-Shiny\t{key}\tNO_NATIVE_CANDIDATE");
+        }
+        if(alphaRun)
+        {
+            WriteCoverage(save,root,normal,shiny,new List<PKM>());
+            File.WriteAllText(Path.Combine(root,"STATUS.txt"),$"ALPHA CANDIDATES ONLY: mode={alphaMode}; normal={normal.Count}; shiny={shiny.Count}. PendingLock excluded. Gaps need native encounter availability and shiny-lock proof. Original save insertion pending.");
+            return;
         }
         var eventCandidates=new List<PKM>();
         var gifts=EncounterEvent.GetAllEvents().Where(x=>x.Context==save.Context && x.IsEntity).ToArray();
