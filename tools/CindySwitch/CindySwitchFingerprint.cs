@@ -7,6 +7,7 @@ public static class CindySwitchFingerprint
 {
     public static bool Same(PKM a,PKM b) =>
         a.Species==b.Species && a.Form==b.Form && a.PID==b.PID &&
+        (a is not IAlphaReadOnly aa || b is IAlphaReadOnly ab && aa.IsAlpha==ab.IsAlpha) &&
         (a is not IFormArgument fa || b is IFormArgument fb && fa.FormArgument==fb.FormArgument) &&
         (a is not IDynamaxLevel da || b is IDynamaxLevel db && da.DynamaxLevel==db.DynamaxLevel) &&
         (a is not IGigantamax ga || b is IGigantamax gb && ga.CanGigantamax==gb.CanGigantamax) &&
