@@ -35,6 +35,7 @@ jobs:
         run: |
           $plugin = 'PKHeX-Plugins/PKHeX-Plugins_CHS/PKHeX.Core.AutoMod/Enhancements'
           Copy-Item tools/CindySwitch/CindySwitchExport.cs "$plugin/CindySwitchExport.cs"
+          Copy-Item tools/CindySwitch/CindySwitchFingerprint.cs "$plugin/CindySwitchFingerprint.cs"
           $p = "$plugin/LivingDexRecommendedBuild.cs"
           $s = Get-Content $p -Raw
           $s = $s.Replace('var atk = Nature is Nature.Timid or Nature.Quiet ? 0 : 31;', 'var atk = 31;').Replace('var spe = Nature is Nature.Brave or Nature.Quiet ? 0 : 31;', 'var spe = 31;')
