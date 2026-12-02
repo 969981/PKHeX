@@ -9,3 +9,6 @@ Independent branch, 7 versions x 2 levels; includes SWSH, SV, BDSP and ZA. Nativ
 
 ## V2 strict native LGPE regression
 Audit of GE artifacts: low accepted 2 normal/0 shiny, max accepted 142 normal/130 shiny out of 173 engine targets per color. Native selection was a soft priority: GO won low-level requests. This isolated CI patches the pinned plugin only in the runner checkout; CINDY_STRICT_NATIVE restricts FilteredGameList to exact destination version before generation. Exact post-filter remains. Both GP and GE run low/max. True 6V is attempted on a copy and only retained when legality holds, never on mystery gifts. Explicit rejection reason and counts are logged. No change to shared plugin develop; no cancellation of other runs. Final native coverage and minimum-level optimality require actual output audit.
+
+## Alpha V1 (PLA / ZA)
+Adds E-Alpha and F-NonAlpha independently from A/B/C/D. Each class contains normal and shiny native candidates for low/max, 8 CI jobs total. Filters encounter enumeration by alpha state and verifies IAlphaReadOnly.IsAlpha after generation and serialization. Never toggles alpha flags to create candidates. Nonshiny fallback goes to B-PendingLock until independent lock proof. Missing alpha targets are not synthesized. Personal table coverage is an upper bound, not proof of availability. Original event and carrier rules unchanged.
