@@ -16,9 +16,9 @@ else if(args.Length==4 && args[0] is ("smoke" or "smoke-clean"))
     if(args[0]=="smoke") Pack(template,args[2],Path.Combine(args[3],"packed"),true,3);
     else
     {
-        Pack(template,args[2],Path.Combine(args[3],"seed"),false,3);
+        Pack(template,args[2],Path.Combine(args[3],"seed"),false,3,synthetic:save.Version);
         var seeded=Directory.GetFiles(Path.Combine(args[3],"seed","Part01")).Single(f=>Path.GetFileName(f) is "main" or "savedata.bin" or "SaveData.bin");
-        Pack(seeded,args[2],Path.Combine(args[3],"packed"),false,clean:true);
+        Pack(seeded,args[2],Path.Combine(args[3],"packed"),false,clean:true,synthetic:save.Version);
     }
 }
 else throw new ArgumentException("repair <artifact> <shiny|nature|low> <output> | pack[-bag|-clean] <save> <collection> <output> | smoke[-clean] <version> <collection> <output>");
@@ -167,10 +167,27 @@ static PKM BallChoice(PKM p,byte original)
     }
     return p;
 }
-static void Pack(string template,string collection,string output,bool bag,int limit=int.MaxValue,bool clean=false)
+static SaveFile ReadCarrier(byte[] data,string? path,GameVersion? synthetic)
+{
+    var standard=SaveUtil.GetSaveFile(data.ToArray(),path);
+    if(standard is not null)return standard;
+    // Only the synthetic test driver may request a typed read of non-retail blank-block exports.
+    // Never accept a real user's input through this fallback.
+    if(!synthetic.HasValue||!SwishCrypto.GetIsHashValid(data))throw new IOException($"Unknown save: size={data.Length}");
+    SaveFile result=synthetic.Value switch
+    {
+        GameVersion.SW or GameVersion.SH=>new SAV8SWSH(data.ToArray()),
+        GameVersion.SL or GameVersion.VL=>new SAV9SV(data.ToArray()),
+        _=>throw new IOException("Unsupported synthetic carrier")
+    };
+    if(result.Version!=synthetic.Value)throw new IOException("Synthetic version mismatch");
+    Console.WriteLine($"Synthetic typed read only: {result.Version}; size={data.Length}; valid hash; not retail save recognition");
+    return result;
+}
+static void Pack(string template,string collection,string output,bool bag,int limit=int.MaxValue,bool clean=false,GameVersion? synthetic=null)
 {
     NewDir(output);var original=File.ReadAllBytes(template);var hash=SHA256.HashData(original);
-    var sav=SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
+    var sav=ReadCarrier(original,template,synthetic);
     if(!sav.ChecksumsValid||!sav.IsVersionValid())throw new IOException("Invalid original save");
     var files=Directory.GetFiles(collection,"*"+Extension(sav.BlankPKM),SearchOption.AllDirectories)
         .Where(f=>!f.Contains("PendingLock",StringComparison.OrdinalIgnoreCase)&&!f.Contains("03-Exceptions")&&!f.Contains("alternatives"))
@@ -213,7 +230,7 @@ static void Pack(string template,string collection,string output,bool bag,int li
         if(copy is SAV7b gg)gg.FixStoragePreWrite();
         var dir=Path.Combine(output,$"Part{++part:D2}");Directory.CreateDirectory(dir);
         var expectedBag=bag?FillBag(copy,Path.Combine(dir,"inventory.tsv")):new Dictionary<ushort,int>();
-        var data=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray())??throw new IOException("Save readback failed");
+        var data=copy.Write().ToArray();var read=ReadCarrier(data,null,synthetic);
         if(!read.ChecksumsValid||read.Version!=sav.Version||read.OT!=sav.OT||read.Gender!=sav.Gender||read.ID32!=sav.ID32||read.Language!=sav.Language)throw new IOException("Carrier identity changed");
         var actual=Enumerable.Range(0,read.SlotCount).Select((int i)=>read.GetBoxSlotAtIndex(i)).Where(p=>p.Species!=0).Select(p=>Digest(p)).Order().ToArray();
         if(!actual.SequenceEqual(old.Concat(added).Order()))throw new IOException("Existing or inserted box data changed on serialization");
@@ -223,10 +240,10 @@ static void Pack(string template,string collection,string output,bool bag,int li
             if(read.Inventory.Pouches.SelectMany(p=>p.Items).Where(i=>i.Index==pair.Key).Sum(i=>i.Count)!=pair.Value)throw new IOException("Inventory readback "+pair.Key);
         string name=sav.Context switch{EntityContext.Gen7b=>"savedata.bin",EntityContext.Gen8b=>"SaveData.bin",_=>"main"};
         File.WriteAllBytes(Path.Combine(dir,name),data);
-        log.WriteLine($"{part}\t{chunk.Length}\t{old.Length}\tREADBACK_VALID");log.Flush();
+        log.WriteLine($"{part}\t{chunk.Length}\t{old.Length}\t{(synthetic.HasValue?"SYNTHETIC_READBACK_VALID":"READBACK_VALID")}");log.Flush();
     }
     if(!SHA256.HashData(File.ReadAllBytes(template)).SequenceEqual(hash))throw new IOException("Original file was modified");
-    File.WriteAllText(Path.Combine(output,"clear-audit.txt"),$"Clean={clean}; Cleared={cleared}; ProtectedOrRemaining={old.Length}; SafeCapacity={empty.Length}; Entries={entries.Length}; Parts={part}; OriginalSHA256={Convert.ToHexString(hash)}");
+    File.WriteAllText(Path.Combine(output,"clear-audit.txt"),$"Clean={clean}; Cleared={cleared}; ProtectedOrRemaining={old.Length}; SafeCapacity={empty.Length}; Entries={entries.Length}; Parts={part}; Synthetic={synthetic.HasValue}; OriginalSHA256={Convert.ToHexString(hash)}");
     File.WriteAllText(Path.Combine(output,"STATUS.txt"),"Candidate saves only. Original input unchanged. Bag targets are verified only where supported. Collection completeness is a separate gate.");
 }
 static Dictionary<ushort,int> FillBag(SaveFile save,string path)
