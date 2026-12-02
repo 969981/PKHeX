@@ -1,0 +1,113 @@
+name: Cindy V5.5 evolution-chain shiny recovery
+on:
+  push:
+    branches: [ci/cindy-switch-merge-v5]
+    paths:
+      - tools/CindyQuality/**
+      - .github/workflows/cindy-shiny-v55.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CindyQuality/CindyQuality.csproj -c Release -r linux-x64 --self-contained true -o cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cindy-ShinyV55-CLI
+          path: cli/
+  recover:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: SW
+            base: Cindy-Switch-Wave2-SW-max-CANDIDATES
+            run: 46800463350
+            group: B-Shiny
+            quality: ''
+          - key: SH
+            base: Cindy-Switch-Wave2-SH-max-CANDIDATES
+            run: 46800463350
+            group: B-Shiny
+            quality: ''
+          - key: SL
+            base: Cindy-Switch-Wave2-SL-max-CANDIDATES
+            run: 46800463350
+            group: B-Shiny
+            quality: ''
+          - key: VL
+            base: Cindy-Switch-Wave2-VL-max-CANDIDATES
+            run: 46800463350
+            group: B-Shiny
+            quality: ''
+          - key: PLA-alpha
+            base: Cindy-Switch-AlphaV1-PLA-alpha-max-CANDIDATES
+            run: 46803747617
+            group: E-Alpha/Shiny
+            quality: 'PLA-alpha-max'
+          - key: PLA-nonalpha
+            base: Cindy-Switch-AlphaV1-PLA-nonalpha-max-CANDIDATES
+            run: 46803747617
+            group: F-NonAlpha/Shiny
+            quality: 'PLA-nonalpha-max'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-ShinyV55-CLI
+          path: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.base }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        if: matrix.quality != ''
+        with:
+          name: Cindy-QualityV4-${{ matrix.quality }}
+          run-id: 46821005382
+          github-token: ${{ github.token }}
+          path: batch1
+      - uses: actions/download-artifact@v4
+        if: matrix.quality != ''
+        with:
+          name: Cindy-QualityV4-${{ matrix.quality }}
+          run-id: 46821908525
+          github-token: ${{ github.token }}
+          path: batch2
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-ShinyV54-${{ matrix.key }}
+          run-id: 46828238814
+          github-token: ${{ github.token }}
+          path: batch54
+      - name: Search native evolution chain and merge all prior candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x cli/CindyQuality
+          cli/CindyQuality repair baseline shiny-chain chain
+          batches=()
+          if [ -d batch1 ]; then batches+=(batch1 batch2); fi
+          batches+=(batch54 chain)
+          cli/CindyQuality merge baseline '${{ matrix.group }}' max merged "${batches[@]}"
+          cat chain/STATUS.txt
+          cat merged/STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-ShinyV55-${{ matrix.key }}
+          path: |
+            chain/
+            merged/
+          if-no-files-found: warn
