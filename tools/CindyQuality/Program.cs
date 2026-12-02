@@ -4,17 +4,24 @@ using System.Security.Cryptography;
 EncounterEvent.RefreshMGDB();
 if(args.Length==4 && args[0]=="repair") Repair(args[1],args[2],args[3]);
 else if(args.Length==4 && args[0]=="pack") Pack(args[1],args[2],args[3],false);
+else if(args.Length==4 && args[0]=="pack-clean") Pack(args[1],args[2],args[3],false,clean:true);
 else if(args.Length==4 && args[0]=="pack-bag") Pack(args[1],args[2],args[3],true);
-else if(args.Length==4 && args[0]=="smoke")
+else if(args.Length==4 && args[0] is ("smoke" or "smoke-clean"))
 {
     Directory.CreateDirectory(args[3]);
     var save=BlankSaveFile.Get(Enum.Parse<GameVersion>(args[1]),"SmokeCarrier",LanguageID.ChineseS);
     save.Gender=1;save.DisplayTID=111111;
     string template=Path.Combine(args[3],"synthetic-template.bin");
     File.WriteAllBytes(template,save.Write().ToArray());
-    Pack(template,args[2],Path.Combine(args[3],"packed"),true,3);
+    if(args[0]=="smoke") Pack(template,args[2],Path.Combine(args[3],"packed"),true,3);
+    else
+    {
+        Pack(template,args[2],Path.Combine(args[3],"seed"),false,3);
+        var seeded=Directory.GetFiles(Path.Combine(args[3],"seed","Part01")).Single(f=>Path.GetFileName(f) is "main" or "savedata.bin" or "SaveData.bin");
+        Pack(seeded,args[2],Path.Combine(args[3],"packed"),false,clean:true);
+    }
 }
-else throw new ArgumentException("repair <artifact> <shiny|nature|low> <output> | pack[-bag] <save> <collection> <output> | smoke <version> <collection> <output>");
+else throw new ArgumentException("repair <artifact> <shiny|nature|low> <output> | pack[-bag|-clean] <save> <collection> <output> | smoke[-clean] <version> <collection> <output>");
 
 static int Sum(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
 static bool Alpha(PKM p)=>p is IAlphaReadOnly a && a.IsAlpha;
@@ -160,7 +167,7 @@ static PKM BallChoice(PKM p,byte original)
     }
     return p;
 }
-static void Pack(string template,string collection,string output,bool bag,int limit=int.MaxValue)
+static void Pack(string template,string collection,string output,bool bag,int limit=int.MaxValue,bool clean=false)
 {
     NewDir(output);var original=File.ReadAllBytes(template);var hash=SHA256.HashData(original);
     var sav=SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
@@ -170,12 +177,26 @@ static void Pack(string template,string collection,string output,bool bag,int li
         .OrderBy(f=>f,StringComparer.Ordinal).Take(limit).ToArray();
     var entries=files.Select(f=>Read(f,sav.Context)??throw new IOException("Unreadable "+f)).ToArray();
     if(entries.Length==0||entries.Any(p=>p.GetType()!=sav.PKMType||!Valid(p)||!sav.Personal.IsPresentInGame(p.Species,p.Form)))throw new IOException("No compatible valid entries");
+    var party=Enumerable.Range(0,sav.PartyCount).Select(i=>Digest(sav.GetPartySlotAtIndex(i))).ToArray();
+    var inventoryBefore=sav.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).ToArray();
+    int cleared=0;
+    if(clean)
+    {
+        if(sav.Context is not (EntityContext.Gen8 or EntityContext.Gen9))throw new IOException("Clean mode currently supports SWSH and SV only");
+        if(entries.Any(p=>p.IsEgg)||entries.Select(p=>p.IsShiny).Distinct().Count()!=1)throw new IOException("Select a single homogeneous non-egg collection");
+        if(entries.Select(p=>(p.Species,p.Form)).Distinct().Count()!=entries.Length)throw new IOException("Duplicate species/form within clean collection");
+        var protectedBefore=Enumerable.Range(0,sav.SlotCount).Where(i=>sav.IsBoxSlotOverwriteProtected(i)).Select(i=>(i,Digest(sav.GetBoxSlotAtIndex(i)))).ToArray();
+        sav=sav.Clone();
+        cleared=sav.ClearBoxes();
+        if(protectedBefore.Any(p=>Digest(sav.GetBoxSlotAtIndex(p.i))!=p.Item2))throw new IOException("Protected slot changed");
+        if(!Enumerable.Range(0,sav.PartyCount).Select(i=>Digest(sav.GetPartySlotAtIndex(i))).SequenceEqual(party))throw new IOException("Party changed by clear");
+    }
     var empty=Enumerable.Range(0,sav.SlotCount).Where(i=>sav.GetBoxSlotAtIndex(i).Species==0&&!sav.IsBoxSlotOverwriteProtected(i)).ToArray();
     if(empty.Length==0)throw new IOException("No safe empty slots");
+    if(clean&&entries.Length>empty.Length)throw new IOException($"Single-save collection does not fit: {entries.Length}/{empty.Length}");
     int part=0;using var log=new StreamWriter(Path.Combine(output,"packing.tsv"));
     log.WriteLine("Part\tImported\tOriginalOccupied\tStatus");
     var old=Enumerable.Range(0,sav.SlotCount).Select((int i)=>sav.GetBoxSlotAtIndex(i)).Where(p=>p.Species!=0).Select(p=>Digest(p)).ToArray();
-    var party=Enumerable.Range(0,sav.PartyCount).Select(i=>Digest(sav.GetPartySlotAtIndex(i))).ToArray();
     foreach(var chunk in entries.Chunk(empty.Length))
     {
         var copy=sav.Clone();
@@ -197,6 +218,7 @@ static void Pack(string template,string collection,string output,bool bag,int li
         var actual=Enumerable.Range(0,read.SlotCount).Select((int i)=>read.GetBoxSlotAtIndex(i)).Where(p=>p.Species!=0).Select(p=>Digest(p)).Order().ToArray();
         if(!actual.SequenceEqual(old.Concat(added).Order()))throw new IOException("Existing or inserted box data changed on serialization");
         if(!Enumerable.Range(0,read.PartyCount).Select(i=>Digest(read.GetPartySlotAtIndex(i))).SequenceEqual(party))throw new IOException("Original party changed");
+        if(clean&&!read.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).SequenceEqual(inventoryBefore))throw new IOException("Inventory changed on clean pack");
         foreach(var pair in expectedBag)
             if(read.Inventory.Pouches.SelectMany(p=>p.Items).Where(i=>i.Index==pair.Key).Sum(i=>i.Count)!=pair.Value)throw new IOException("Inventory readback "+pair.Key);
         string name=sav.Context switch{EntityContext.Gen7b=>"savedata.bin",EntityContext.Gen8b=>"SaveData.bin",_=>"main"};
@@ -204,6 +226,7 @@ static void Pack(string template,string collection,string output,bool bag,int li
         log.WriteLine($"{part}\t{chunk.Length}\t{old.Length}\tREADBACK_VALID");log.Flush();
     }
     if(!SHA256.HashData(File.ReadAllBytes(template)).SequenceEqual(hash))throw new IOException("Original file was modified");
+    File.WriteAllText(Path.Combine(output,"clear-audit.txt"),$"Clean={clean}; Cleared={cleared}; ProtectedOrRemaining={old.Length}; SafeCapacity={empty.Length}; Entries={entries.Length}; Parts={part}; OriginalSHA256={Convert.ToHexString(hash)}");
     File.WriteAllText(Path.Combine(output,"STATUS.txt"),"Candidate saves only. Original input unchanged. Bag targets are verified only where supported. Collection completeness is a separate gate.");
 }
 static Dictionary<ushort,int> FillBag(SaveFile save,string path)
