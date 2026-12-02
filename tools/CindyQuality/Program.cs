@@ -20,7 +20,7 @@ else if(args.Length==4 && args[0] is ("smoke" or "smoke-clean"))
         Pack(template,args[2],Path.Combine(args[3],"packed"),false,clean:true,syntheticCarrier:seeded);
     }
 }
-else throw new ArgumentException("merge <baseline> <group> <max|low> <output> [batches...] | repair <artifact> <shiny|nature|low> <output> | pack[-bag|-clean] <save> <collection> <output> | smoke[-clean] <version> <collection> <output>");
+else throw new ArgumentException("merge <baseline> <group> <max|low> <output> [batches...] | repair <artifact> <shiny|shiny-deep|nature|low> <output> | pack[-bag|-clean] <save> <collection> <output> | smoke[-clean] <version> <collection> <output>");
 
 static int Sum(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
 static bool Alpha(PKM p)=>p is IAlphaReadOnly a && a.IsAlpha;
@@ -41,7 +41,8 @@ static EntityContext Context(string f)=>Path.GetExtension(f).ToLowerInvariant() 
 static void NewDir(string path){if(Directory.Exists(path)&&Directory.EnumerateFileSystemEntries(path).Any())throw new IOException("Output must be empty");Directory.CreateDirectory(path);}
 static void Repair(string input,string mode,string output)
 {
-    if(mode is not ("shiny" or "nature" or "low"))throw new ArgumentException("mode");
+    if(mode is not ("shiny" or "shiny-deep" or "nature" or "low"))throw new ArgumentException("mode");
+    bool deep=mode=="shiny-deep";bool shinyMode=mode is "shiny" or "shiny-deep";
     NewDir(output);
     var manifest=Directory.GetFiles(input,"manifest.tsv",SearchOption.AllDirectories).Single();
     var root=Path.GetDirectoryName(manifest)!;
@@ -56,7 +57,7 @@ static void Repair(string input,string mode,string output)
         var group=Get("Collection");var key=Get("Key");
         bool regular=group is "A-Normal" or "B-Shiny" || group.EndsWith("/Normal") || group.EndsWith("/Shiny");
         bool pending=group.Contains("PendingLock",StringComparison.OrdinalIgnoreCase);
-        if(mode=="shiny"?!pending:!regular)continue;
+        if(shinyMode?!pending:!regular)continue;
         if(!Enum.TryParse<Nature>(Get("RecommendedNature"),out var desired))continue;
         if(mode=="nature" && Get("Nature")==Get("RecommendedNature"))continue;
         var path=Directory.GetFiles(Path.Combine(root,group),key+".*").Single();
@@ -87,7 +88,7 @@ static void Repair(string input,string mode,string output)
                 var trainer=new SimpleTrainerInfo(src.Version){OT=src.OriginalTrainerName,ID32=src.ID32,Gender=src.OriginalTrainerGender,Language=src.Language};
                 var probe=src.Clone();
                 var orig=new LegalityAnalysis(src).EncounterOriginal;
-                bool wantShiny=mode=="shiny"||src.IsShiny;
+                bool wantShiny=shinyMode||src.IsShiny;
                 // Exact species/form native encounters only. Evolution-chain targets that require
                 // further adaptation remain unresolved rather than being forced into a new form.
                 var all=EncounterMovesetGenerator.GenerateEncounters(probe,trainer,Array.Empty<ushort>(),src.Version)
@@ -95,7 +96,8 @@ static void Repair(string input,string mode,string output)
                         && e is not MysteryGift && e is not IFixedTrainer {IsFixedTrainer:true} && !e.IsEgg
                         && (e is IAlphaReadOnly a && a.IsAlpha)==Alpha(src)
                         && (wantShiny?e.Shiny!=Shiny.Never:!e.Shiny.IsShiny())).Distinct().ToList();
-                var list=all.OrderByDescending(e=>Equals(e,orig)).ThenByDescending(e=>e is IFlawlessIVCount f?f.FlawlessIVCount:0).Take(3).ToArray();
+                var list=all.OrderByDescending(e=>Equals(e,orig)).ThenByDescending(e=>e is IFlawlessIVCount f?f.FlawlessIVCount:0).Take(deep?12:3).ToArray();
+                int attempts=0, conversionErrors=0;
                 evidence=$"ExactNativeTemplates={all.Count};TestedAtMost={list.Length};TrainerContext=SimpleTrainerInfo;BoundedSearchNotLockProof";
                 foreach(var enc in list)
                 {
@@ -104,10 +106,15 @@ static void Repair(string input,string mode,string output)
                     // PLA shiny search first relaxes IV restrictions; simultaneous six-IV +
                     // shiny + nature at a 50k seed cap is a poor initial search strategy.
                     var strict=crit with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
-                    var stages=mode=="shiny"?new[]{crit,crit with {Nature=Nature.Random},strict}:new[]{strict,crit};
+                    var stages=shinyMode?new[]{crit,crit with {Nature=Nature.Random},strict}:new[]{strict,crit};
+                    if(deep)stages=new[]{strict,crit,crit with {IV_HP=31,IV_DEF=31,IV_SPD=31},crit with {Nature=Nature.Random}};
                     foreach(var c in stages)
+                    for(int trial=0;trial<(deep?3:1);trial++)
                     {
-                        var p=conv.ConvertToPKM(trainer,c);
+                        attempts++;
+                        PKM p;
+                        try{p=conv.ConvertToPKM(trainer,c);}
+                        catch(Exception) when(deep){conversionErrors++;continue;}
                         if(p.Species!=src.Species||p.Form!=src.Form||p.MetLevel>src.CurrentLevel)continue;
                         p.CurrentLevel=src.CurrentLevel;
                         p.EV_HP=src.EV_HP;p.EV_ATK=src.EV_ATK;p.EV_DEF=src.EV_DEF;
@@ -122,12 +129,13 @@ static void Repair(string input,string mode,string output)
                         p=BallChoice(p,src.Ball);
                         bool noDowngrade=Sum(p)>=Sum(src) && (src.Nature!=desired||p.Nature==desired)
                             && p.Move1==src.Move1&&p.Move2==src.Move2&&p.Move3==src.Move3&&p.Move4==src.Move4;
-                        if(noDowngrade){if(best is null||Sum(p)>Sum(best))best=p;}
-                        else if(alt is null || (p.Nature==desired && alt.Nature!=desired) || (p.Nature==alt.Nature&&Sum(p)>Sum(alt)))alt=p;
+                        if(noDowngrade){if(best is null||Better(p,best,desired,src))best=p;}
+                        else if(alt is null || Better(p,alt,desired,src))alt=p;
                         if(best is not null && Sum(best)==186&&best.Nature==desired)break;
                     }
                     if(best is not null&&Sum(best)==186&&best.Nature==desired)break;
                 }
+                evidence+=$";Attempts={attempts};ConversionErrors={conversionErrors};Deep={deep};NoLockProof";
             }
             var chosen=best??alt;
             if(chosen is null){Log(src,src,"UNRESOLVED",evidence);continue;}
@@ -151,6 +159,13 @@ static void Repair(string input,string mode,string output)
     var summary=$"Mode={mode} Targeted={targeted} Repaired={repaired} Alternatives={alternatives} Errors={invalid}";
     File.WriteAllText(Path.Combine(output,"STATUS.txt"),summary+"\nBounded candidate repair, not complete coverage or proof of global minimum / shiny lock. Alternatives are not merged automatically.");
     Console.WriteLine(summary);if(invalid>0)Environment.ExitCode=1;
+}
+static bool Better(PKM p,PKM q,Nature desired,PKM baseline)
+{
+    int Match(PKM a)=>(a.Move1==baseline.Move1?1:0)+(a.Move2==baseline.Move2?1:0)+(a.Move3==baseline.Move3?1:0)+(a.Move4==baseline.Move4?1:0);
+    var a=(p.Nature==desired,Sum(p),Match(p),p.Ball==baseline.Ball);
+    var b=(q.Nature==desired,Sum(q),Match(q),q.Ball==baseline.Ball);
+    return a.CompareTo(b)>0;
 }
 static PKM BallChoice(PKM p,byte original)
 {
