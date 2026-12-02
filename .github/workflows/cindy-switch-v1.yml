@@ -1,7 +1,7 @@
-name: Cindy Switch Wave 2 native candidate generation
+name: Cindy Switch V2 strict native candidate generation
 on:
   push:
-    branches: [ci/cindy-switch-wave2]
+    branches: [ci/cindy-switch-native-v2]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: [SW, SH, SL, VL, BD, SP, ZA]
+        game: [GP, GE]
         level: [low, max]
     steps:
       - uses: actions/checkout@v4
@@ -44,12 +44,21 @@ jobs:
           $s = Get-Content $p -Raw
           $s = $s.Replace('var attack = profile.Nature is Nature.Timid or Nature.Quiet ? 0 : 31;', 'var attack = 31;').Replace('var speed = profile.Nature is Nature.Brave or Nature.Quiet ? 0 : 31;', 'var speed = 31;')
           Set-Content $p $s -Encoding utf8
+          $p = 'PKHeX-Plugins/PKHeX-Plugins_CHS/PKHeX.Core.AutoMod/AutoMod/APILegality.cs'
+          $s = Get-Content $p -Raw
+          $sig = 'internal static GameVersion[] FilteredGameList(PKM template, GameVersion destVer, bool batchEdit, IBattleTemplate set)'
+          $pattern = [regex]::Escape($sig) + '\s*\{'
+          if ([regex]::Matches($s, $pattern).Count -ne 1) { throw 'Strict native patch anchor mismatch' }
+          $s = [regex]::Replace($s, $pattern, { param($m) $m.Value + "`n        if (System.Environment.GetEnvironmentVariable(`"CINDY_STRICT_NATIVE`") == `"1`") return [destVer];" })
+          Set-Content $p $s -Encoding utf8
       - name: Build candidate CLI
         shell: pwsh
         run: |
           dotnet build tools/CindySwitch/CindySwitch.csproj -c Release 2>&1 | Tee-Object build.log
           exit $LASTEXITCODE
       - name: Generate native and event candidates
+        env:
+          CINDY_STRICT_NATIVE: '1'
         shell: pwsh
         run: |
           dotnet run --no-build --project tools/CindySwitch/CindySwitch.csproj -c Release -- ${{ matrix.game }} ${{ matrix.level }} output 2>&1 | Tee-Object generation.log
@@ -57,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Cindy-Switch-Wave2-${{ matrix.game }}-${{ matrix.level }}-CANDIDATES
+          name: Cindy-Switch-NativeV2-${{ matrix.game }}-${{ matrix.level }}-CANDIDATES
           path: |
             output/
             build.log

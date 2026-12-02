@@ -51,6 +51,7 @@ public static class CindySwitchExport
         APILegality.ConstrainedIVStrategy=CorrelationConstrainedIVStrategy.PreferHighestLegalIVs;
         Legalizer.EnableEasterEggs=false;
         EncounterEvent.RefreshMGDB();
+        Console.WriteLine($"STRICT_NATIVE={Environment.GetEnvironmentVariable("CINDY_STRICT_NATIVE")} version={version} low={low}");
         var normal=new Dictionary<(ushort,byte,uint),PKM>();
         var shiny=new Dictionary<(ushort,byte,uint),PKM>();
         foreach(var wantShiny in new[]{false,true})
@@ -66,18 +67,24 @@ public static class CindySwitchExport
             };
             RecentTrainerCache.SetRecentTrainer(save);
             var map=wantShiny?shiny:normal;
+            int accepted=0,filtered=0;
             var result=save.GenerateLivingDex(save.Personal,cfg,p=>{
                 if(p.IsEgg || !Valid(p,save) || !Own(p,save) || p.Language!=(int)LanguageID.ChineseS || p.IsShiny!=wantShiny) {
-                    rejected.WriteLine($"{group}\t{p.Species:D4}-{p.Form:D2}\tFILTERED_ORIGIN_ID_LANGUAGE_SHINY_OR_LEGALITY"); return;
+                    filtered++;
+                    var reason=p.Version!=save.Version?"ORIGIN_"+p.Version:!Own(p,save)?"TRAINER_MISMATCH":p.Language!=(int)LanguageID.ChineseS?"LANGUAGE_MISMATCH":p.IsShiny!=wantShiny?"SHINY_MISMATCH":p.IsEgg?"EGG":"FORMAT_OR_LEGALITY";
+                    rejected.WriteLine($"{group}\t{p.Species:D4}-{p.Form:D2}\t{reason}"); return;
                 }
                 var candidate=p.Clone();
                 if(!low) candidate.CurrentLevel=100;
                 candidate.ResetPartyStats(); candidate.RefreshChecksum();
                 if(!Valid(candidate,save)) { rejected.WriteLine($"{group}\t{p.Species:D4}-{p.Form:D2}\tLEVEL_CHANGE_INVALID"); return; }
                 candidate=Tune(candidate,save);
+                candidate=TryTrue6V(candidate,save);
+                accepted++;
                 var k=(candidate.Species,candidate.Form,Argument(candidate));
                 if(!map.TryGetValue(k,out var prior) || (low && candidate.CurrentLevel<prior.CurrentLevel) || (candidate.CurrentLevel==prior.CurrentLevel && IVTotal(candidate)>IVTotal(prior))) map[k]=candidate;
             },CancellationToken.None);
+            Console.WriteLine($"{group}: accepted={accepted} filtered={filtered} unique={map.Count}");
             File.WriteAllText(Path.Combine(root,group+"-diagnostics.json"),JsonSerializer.Serialize(result));
             foreach(var failure in result.FailedTargets)
                 rejected.WriteLine($"{group}\t{failure.Species:D4}-{failure.Form:D2}\tENGINE_TARGET_FAILED");
@@ -238,6 +245,15 @@ public static class CindySwitchExport
         int item=p.Species switch { 888=>1103,889=>1104,483=>135,484=>136,487=>112,380 or 381=>225, _=>0 };
         if(item==0 || p.HeldItem!=0) return p;
         var trial=p.Clone();trial.HeldItem=item;trial.RefreshChecksum();
+        return Valid(trial,save)?trial:p;
+    }
+
+    private static PKM TryTrue6V(PKM p,SaveFile save)
+    {
+        if(IVTotal(p)==186 || new LegalityAnalysis(p).EncounterMatch is MysteryGift) return p;
+        var trial=p.Clone();
+        trial.IV_HP=trial.IV_ATK=trial.IV_DEF=trial.IV_SPA=trial.IV_SPD=trial.IV_SPE=31;
+        trial.ResetPartyStats();trial.RefreshChecksum();
         return Valid(trial,save)?trial:p;
     }
 }
