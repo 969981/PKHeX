@@ -1,7 +1,5 @@
-name: Cindy Switch V2 strict native candidate generation
+name: Cindy Switch V3 native quality regression
 on:
-  push:
-    branches: [ci/cindy-switch-native-v2]
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +48,9 @@ jobs:
           $pattern = [regex]::Escape($sig) + '\s*\{'
           if ([regex]::Matches($s, $pattern).Count -ne 1) { throw 'Strict native patch anchor mismatch' }
           $s = [regex]::Replace($s, $pattern, { param($m) $m.Value + "`n        if (System.Environment.GetEnvironmentVariable(`"CINDY_STRICT_NATIVE`") == `"1`") return [destVer];" })
+          $anchor = '        if (ogenc is not null)'
+          if (-not $s.Contains($anchor)) { throw 'Quality ranking anchor missing' }
+          $s = $s.Replace($anchor, '        if (System.Environment.GetEnvironmentVariable("CINDY_PREFER_FLEX_IV") == "1" && dest.Context == EntityContext.Gen7b && ogenc is null && !regen.EncounterFilters.Any() && !regen.SeedFilters.Any()) encounters = encounters.OrderBy(e => e is EncounterStatic7b { IVs.IsSpecified: true } ? 1 : 0);' + "`n" + $anchor)
           Set-Content $p $s -Encoding utf8
       - name: Build candidate CLI
         shell: pwsh
@@ -59,6 +60,7 @@ jobs:
       - name: Generate native and event candidates
         env:
           CINDY_STRICT_NATIVE: '1'
+          CINDY_PREFER_FLEX_IV: '1'
         shell: pwsh
         run: |
           dotnet run --no-build --project tools/CindySwitch/CindySwitch.csproj -c Release -- ${{ matrix.game }} ${{ matrix.level }} output 2>&1 | Tee-Object generation.log
@@ -66,7 +68,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Cindy-Switch-NativeV2-${{ matrix.game }}-${{ matrix.level }}-CANDIDATES
+          name: Cindy-Switch-QualityV3-${{ matrix.game }}-${{ matrix.level }}-CANDIDATES
           path: |
             output/
             build.log

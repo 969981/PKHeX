@@ -102,6 +102,8 @@ public static class CindySwitchExport
         var gifts=EncounterEvent.GetAllEvents().Where(x=>x.Context==save.Context && x.IsEntity).ToArray();
         using var eventAudit=new StreamWriter(Path.Combine(root,"event-coverage.tsv"));
         eventAudit.WriteLine("Index\tCardID\tType\tSpecies\tForm\tStatus");
+        using var eventAttempts=new StreamWriter(Path.Combine(root,"event-attempts.tsv"));
+        eventAttempts.WriteLine("Key\tRequestedLanguage\tStage\tOrigin\tActualLanguage\tLevel\tMatchedType\tMatchedCard\tReport");
         for(int i=0;i<gifts.Length;i++)
         {
             var gift=gifts[i];
@@ -113,12 +115,19 @@ public static class CindySwitchExport
                     var tr=BlankSaveFile.Get(version,"Cindy",lang);
                     tr.OT="Cindy";tr.Gender=1;tr.DisplayTID=555555;
                     var p=gift.ConvertToPKM(tr);
-                    if(!Valid(p,save) || p.Species!=gift.Species || p.Form!=gift.Form || new LegalityAnalysis(p).EncounterMatch is not MysteryGift m || m.CardID!=gift.CardID || m.GetType()!=gift.GetType()) continue;
+                    if(!GiftMatch(p,save,gift))
+                    {
+                        LogGiftAttempt(eventAttempts,key,lang,"INITIAL_REJECT",p);continue;
+                    }
                     if(!low && !p.IsEgg) p.CurrentLevel=100;
                     p.ResetPartyStats(); p.RefreshChecksum();
-                    if(!Valid(p,save)) continue;
+                    if(!GiftMatch(p,save,gift))
+                    {
+                        LogGiftAttempt(eventAttempts,key,lang,"AFTER_LEVEL_REJECT",p);continue;
+                    }
+                    LogGiftAttempt(eventAttempts,key,lang,"ACCEPTED",p);
                     best=p;break;
-                }catch(Exception){ /* Per language candidate only. */ }
+                }catch(Exception ex){ eventAttempts.WriteLine($"{key}\t{lang}\tEXCEPTION\t\t\t\t\t\t{Clean(ex.Message)}"); }
             }
             if(best is null) { eventAudit.WriteLine($"{i}\t{gift.CardID}\t{gift.Type}\t{gift.Species}\t{gift.Form}\tNOT_APPLICABLE_OR_UNRESOLVED"); rejected.WriteLine($"D-Events\t{key}\tNOT_APPLICABLE_OR_UNRESOLVED_REQUIRES_EVENT_SCOPE_AUDIT"); continue; }
             if(!low && best.IsEgg) { eventAudit.WriteLine($"{i}\t{gift.CardID}\t{gift.Type}\t{gift.Species}\t{gift.Form}\tEGG_REQUIRES_HATCHED_VARIANT"); rejected.WriteLine($"D-Events\t{key}\tEGG_REQUIRES_SEPARATE_HATCHED_VARIANT"); continue; }
@@ -255,5 +264,17 @@ public static class CindySwitchExport
         trial.IV_HP=trial.IV_ATK=trial.IV_DEF=trial.IV_SPA=trial.IV_SPD=trial.IV_SPE=31;
         trial.ResetPartyStats();trial.RefreshChecksum();
         return Valid(trial,save)?trial:p;
+    }
+
+    private static string Clean(string value) => value.Replace('\t',' ').Replace('\r',' ').Replace('\n',' ');
+    private static bool GiftMatch(PKM p,SaveFile save,MysteryGift gift) =>
+        Valid(p,save) && p.Species==gift.Species && p.Form==gift.Form &&
+        new LegalityAnalysis(p).EncounterMatch is MysteryGift m && m.CardID==gift.CardID && m.GetType()==gift.GetType();
+    private static void LogGiftAttempt(StreamWriter log,string key,LanguageID lang,string stage,PKM p)
+    {
+        var analysis=new LegalityAnalysis(p);
+        var match=analysis.EncounterMatch;
+        log.WriteLine($"{key}\t{lang}\t{stage}\t{p.Version}\t{p.Language}\t{p.CurrentLevel}\t{match.GetType().Name}\t{(match is MysteryGift m ? m.CardID : -1)}\t{Clean(analysis.Report())}");
+        log.Flush();
     }
 }
