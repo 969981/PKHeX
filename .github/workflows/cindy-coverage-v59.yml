@@ -1,0 +1,84 @@
+name: Cindy V5.9 complete missing low-level candidate categories
+on:
+  push:
+    branches: [ci/cindy-switch-merge-v5]
+    paths:
+      - .github/workflows/cindy-coverage-v59.yml
+      - tools/CindyQuality/CindyCoverage.cs
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CindyQuality/CindyQuality.csproj -c Release -r linux-x64 --self-contained true -o cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cindy-CoverageV59-CLI
+          path: cli/
+  derive:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: SW
+            version: SW
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SW-max-CANDIDATES
+          - key: SH
+            version: SH
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SH-max-CANDIDATES
+          - key: BD
+            version: BD
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-BD-max-CANDIDATES
+          - key: SP
+            version: SP
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SP-max-CANDIDATES
+          - key: SL
+            version: SL
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SL-max-CANDIDATES
+          - key: VL
+            version: VL
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-VL-max-CANDIDATES
+          - key: PLA
+            version: PLA
+            run: 46798669506
+            artifact: Cindy-Switch-V1-PLA-max-CANDIDATES
+          - key: ZA-nonalpha
+            version: ZA
+            run: 46803747617
+            artifact: Cindy-Switch-AlphaV1-ZA-nonalpha-max-CANDIDATES
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-CoverageV59-CLI
+          path: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: baseline
+      - run: |
+          chmod +x cli/CindyQuality
+          cli/CindyQuality derive-low baseline ${{ matrix.version }} result
+          cat result/STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-CoverageV59-${{ matrix.key }}-low-CANDIDATES
+          path: result/
+          if-no-files-found: warn
