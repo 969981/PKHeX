@@ -20,7 +20,7 @@ else if(args.Length==4 && args[0] is ("smoke" or "smoke-clean"))
         Pack(template,args[2],Path.Combine(args[3],"packed"),false,clean:true,syntheticCarrier:seeded);
     }
 }
-else throw new ArgumentException("merge <baseline> <group> <max|low> <output> [batches...] | repair <artifact> <shiny|shiny-deep|nature|low> <output> | pack[-bag|-clean] <save> <collection> <output> | smoke[-clean] <version> <collection> <output>");
+else throw new ArgumentException("merge <baseline> <group> <max|low> <output> [batches...] | repair <artifact> <shiny|shiny-deep|shiny-chain|nature|low> <output> | pack[-bag|-clean] <save> <collection> <output> | smoke[-clean] <version> <collection> <output>");
 
 static int Sum(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
 static bool Alpha(PKM p)=>p is IAlphaReadOnly a && a.IsAlpha;
@@ -41,8 +41,8 @@ static EntityContext Context(string f)=>Path.GetExtension(f).ToLowerInvariant() 
 static void NewDir(string path){if(Directory.Exists(path)&&Directory.EnumerateFileSystemEntries(path).Any())throw new IOException("Output must be empty");Directory.CreateDirectory(path);}
 static void Repair(string input,string mode,string output)
 {
-    if(mode is not ("shiny" or "shiny-deep" or "nature" or "low"))throw new ArgumentException("mode");
-    bool deep=mode=="shiny-deep";bool shinyMode=mode is "shiny" or "shiny-deep";
+    if(mode is not ("shiny" or "shiny-deep" or "shiny-chain" or "nature" or "low"))throw new ArgumentException("mode");
+    bool chain=mode=="shiny-chain";bool deep=mode is "shiny-deep" or "shiny-chain";bool shinyMode=mode is "shiny" or "shiny-deep" or "shiny-chain";
     NewDir(output);
     var manifest=Directory.GetFiles(input,"manifest.tsv",SearchOption.AllDirectories).Single();
     var root=Path.GetDirectoryName(manifest)!;
@@ -50,6 +50,8 @@ static void Repair(string input,string mode,string output)
     var header=lines[0].Split('\t');int Index(string key)=>Array.IndexOf(header,key);
     using var log=new StreamWriter(Path.Combine(output,"quality-delta.tsv"));
     log.WriteLine("Collection\tKey\tSpecies\tForm\tAlpha\tOldShiny\tNewShiny\tOldNature\tNewNature\tPreferredNature\tOldIV\tNewIV\tOldLevel\tNewLevel\tStatus\tEvidence");
+    using var scopeAudit=new StreamWriter(Path.Combine(output,"encounter-scope.tsv"));
+    scopeAudit.WriteLine("Collection\tKey\tTargetSpecies\tTargetForm\tOriginSpecies\tOriginForm\tOriginType\tShinyRule\tIsEgg\tFixedTrainer\tGift\tExact\tAlphaMatches\tEligible");
     int targeted=0,repaired=0,alternatives=0,invalid=0;
     foreach(var line in lines.Skip(1))
     {
@@ -89,16 +91,22 @@ static void Repair(string input,string mode,string output)
                 var probe=src.Clone();
                 var orig=new LegalityAnalysis(src).EncounterOriginal;
                 bool wantShiny=shinyMode||src.IsShiny;
-                // Exact species/form native encounters only. Evolution-chain targets that require
-                // further adaptation remain unresolved rather than being forced into a new form.
-                var all=EncounterMovesetGenerator.GenerateEncounters(probe,trainer,Array.Empty<ushort>(),src.Version)
-                    .Where(e=>e.Context==src.Context && e.Species==src.Species && e.Form==src.Form
-                        && e is not MysteryGift && e is not IFixedTrainer {IsFixedTrainer:true} && !e.IsEgg
-                        && (e is IAlphaReadOnly a && a.IsAlpha)==Alpha(src)
-                        && (wantShiny?e.Shiny!=Shiny.Never:!e.Shiny.IsShiny())).Distinct().ToList();
-                var list=all.OrderByDescending(e=>Equals(e,orig)).ThenByDescending(e=>e is IFlawlessIVCount f?f.FlawlessIVCount:0).Take(deep?12:3).ToArray();
+                // The core generator already enumerates reverse evolution chains.
+                // Record the complete returned scope before applying ownership/alpha/egg restrictions.
+                var scope=EncounterMovesetGenerator.GenerateEncounters(probe,trainer,Array.Empty<ushort>(),src.Version)
+                    .Where(e=>e.Context==src.Context).Distinct().ToList();
+                bool Exact(IEncounterable e)=>e.Species==src.Species&&e.Form==src.Form;
+                bool Fixed(IEncounterable e)=>e is IFixedTrainer {IsFixedTrainer:true};
+                bool AlphaMatch(IEncounterable e)=>(e is IAlphaReadOnly a && a.IsAlpha)==Alpha(src);
+                bool Eligible(IEncounterable e)=>(chain||Exact(e))&&e is not MysteryGift&&!Fixed(e)&&!e.IsEgg&&AlphaMatch(e)
+                    &&(wantShiny?e.Shiny!=Shiny.Never:!e.Shiny.IsShiny());
+                foreach(var enc in scope)
+                    scopeAudit.WriteLine($"{group}\t{key}\t{src.Species}\t{src.Form}\t{enc.Species}\t{enc.Form}\t{enc.GetType().Name}\t{enc.Shiny}\t{enc.IsEgg}\t{Fixed(enc)}\t{enc is MysteryGift}\t{Exact(enc)}\t{AlphaMatch(enc)}\t{Eligible(enc)}");
+                scopeAudit.Flush();
+                var all=scope.Where(Eligible).ToList();
+                var list=all.OrderByDescending(e=>chain&&!Exact(e)).ThenByDescending(e=>Equals(e,orig)).ThenByDescending(e=>e is IFlawlessIVCount f?f.FlawlessIVCount:0).Take(chain?24:deep?12:3).ToArray();
                 int attempts=0, conversionErrors=0;
-                evidence=$"ExactNativeTemplates={all.Count};TestedAtMost={list.Length};TrainerContext=SimpleTrainerInfo;BoundedSearchNotLockProof";
+                evidence=$"NativeScope={scope.Count};Exact={scope.Count(Exact)};NonExact={scope.Count(e=>!Exact(e))};NonLocked={scope.Count(e=>e.Shiny!=Shiny.Never)};Eggs={scope.Count(e=>e.IsEgg)};Gifts={scope.Count(e=>e is MysteryGift)};Eligible={all.Count};TestedAtMost={list.Length};TrainerContext=SimpleTrainerInfo;BoundedSearchNotLockProof";
                 foreach(var enc in list)
                 {
                     if(enc is not IEncounterConvertible conv)continue;
@@ -115,7 +123,18 @@ static void Repair(string input,string mode,string output)
                         PKM p;
                         try{p=conv.ConvertToPKM(trainer,c);}
                         catch(Exception) when(deep){conversionErrors++;continue;}
-                        if(p.Species!=src.Species||p.Form!=src.Form||p.MetLevel>src.CurrentLevel)continue;
+                        if(p.MetLevel>src.CurrentLevel)continue;
+                        if(p.Species!=src.Species||p.Form!=src.Form)
+                        {
+                            if(!chain||p.Species!=enc.Species||p.Form!=enc.Form)continue;
+                            // Apply only the end state of an enumerated evolution chain.
+                            // Leave PID, EC, IVs, gender, met data and correlated fields intact.
+                            int abilitySlot=p.AbilityNumber switch {1=>0,2=>1,4=>2,_=>-1};
+                            p.Species=src.Species;p.Form=src.Form;
+                            if(p.Context is EntityContext.Gen8 or EntityContext.Gen9 && abilitySlot>=0)p.RefreshAbility(abilitySlot);
+                            if(!p.IsNicknamed&&!src.IsNicknamed){p.Nickname=src.Nickname;p.IsNicknamed=false;}
+                        }
+                        if(src.Species==(ushort)Species.Alcremie && p is IFormArgument arg && src is IFormArgument srcArg)arg.FormArgument=srcArg.FormArgument;
                         p.CurrentLevel=src.CurrentLevel;
                         p.EV_HP=src.EV_HP;p.EV_ATK=src.EV_ATK;p.EV_DEF=src.EV_DEF;
                         p.EV_SPA=src.EV_SPA;p.EV_SPD=src.EV_SPD;p.EV_SPE=src.EV_SPE;
@@ -125,6 +144,11 @@ static void Repair(string input,string mode,string output)
                         p.SetMoves(new ushort[]{src.Move1,src.Move2,src.Move3,src.Move4});p.HealPP();p.ResetPartyStats();p.RefreshChecksum();
                         if(!NativeCandidate(p,src,wantShiny))p=native;
                         if(!NativeCandidate(p,src,wantShiny))continue;
+                        if(chain&&!Exact(enc))
+                        {
+                            var matched=new LegalityAnalysis(p).EncounterOriginal;
+                            if(matched.Species!=enc.Species||matched.Form!=enc.Form||matched.Context!=enc.Context)continue;
+                        }
                         if(mode=="nature" && p.Nature!=desired)continue;
                         p=BallChoice(p,src.Ball);
                         bool noDowngrade=Sum(p)>=Sum(src) && (src.Nature!=desired||p.Nature==desired)
