@@ -1,0 +1,120 @@
+name: Cindy Switch Quality V4 targeted repair and packing
+on:
+  push:
+    branches: [ci/cindy-switch-quality-v4]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CindyQuality/CindyQuality.csproj -c Release -r linux-x64 --self-contained true -o quality-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cindy-Quality-Linux-x64
+          path: quality-cli/
+  repair:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - run: 46803747617
+            artifact: Cindy-Switch-AlphaV1-PLA-alpha-max-CANDIDATES
+            key: PLA-alpha-max
+            mode: shiny
+          - run: 46803747617
+            artifact: Cindy-Switch-AlphaV1-PLA-nonalpha-max-CANDIDATES
+            key: PLA-nonalpha-max
+            mode: shiny
+          - run: 46803747617
+            artifact: Cindy-Switch-AlphaV1-ZA-alpha-max-CANDIDATES
+            key: ZA-alpha-max
+            mode: nature
+          - run: 46803747617
+            artifact: Cindy-Switch-AlphaV1-ZA-alpha-low-CANDIDATES
+            key: ZA-alpha-low
+            mode: nature
+          - run: 46801696414
+            artifact: Cindy-Switch-NativeV2-GE-low-CANDIDATES
+            key: GE-low
+            mode: low
+          - run: 46801696414
+            artifact: Cindy-Switch-NativeV2-GP-low-CANDIDATES
+            key: GP-low
+            mode: low
+          - run: 46803747617
+            artifact: Cindy-Switch-AlphaV1-ZA-alpha-low-CANDIDATES
+            key: ZA-alpha-min
+            mode: low
+          - run: 46803747617
+            artifact: Cindy-Switch-AlphaV1-PLA-alpha-low-CANDIDATES
+            key: PLA-alpha-min
+            mode: low
+          - run: 46803747617
+            artifact: Cindy-Switch-AlphaV1-PLA-nonalpha-low-CANDIDATES
+            key: PLA-nonalpha-min
+            mode: low
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-Quality-Linux-x64
+          path: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: source-artifact
+      - run: |
+          chmod +x cli/CindyQuality
+          cli/CindyQuality repair source-artifact ${{ matrix.mode }} result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-QualityV4-${{ matrix.key }}
+          path: result/
+          if-no-files-found: warn
+  pack-smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: GE
+            run: 46801696414
+            artifact: Cindy-Switch-NativeV2-GE-low-CANDIDATES
+          - version: PLA
+            run: 46803747617
+            artifact: Cindy-Switch-AlphaV1-PLA-alpha-max-CANDIDATES
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-Quality-Linux-x64
+          path: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: source-artifact
+      - run: |
+          chmod +x cli/CindyQuality
+          cli/CindyQuality smoke ${{ matrix.version }} source-artifact smoke-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-PackSmoke-${{ matrix.version }}
+          path: smoke-output/
+          if-no-files-found: warn

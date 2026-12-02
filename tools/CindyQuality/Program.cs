@@ -1,0 +1,238 @@
+using PKHeX.Core;
+using System.Security.Cryptography;
+
+EncounterEvent.RefreshMGDB();
+if(args.Length==4 && args[0]=="repair") Repair(args[1],args[2],args[3]);
+else if(args.Length==4 && args[0]=="pack") Pack(args[1],args[2],args[3],false);
+else if(args.Length==4 && args[0]=="pack-bag") Pack(args[1],args[2],args[3],true);
+else if(args.Length==4 && args[0]=="smoke")
+{
+    Directory.CreateDirectory(args[3]);
+    var save=BlankSaveFile.Get(Enum.Parse<GameVersion>(args[1]),"SmokeCarrier",LanguageID.ChineseS);
+    save.Gender=1;save.DisplayTID=111111;
+    string template=Path.Combine(args[3],"synthetic-template.bin");
+    File.WriteAllBytes(template,save.Write().ToArray());
+    Pack(template,args[2],Path.Combine(args[3],"packed"),true,3);
+}
+else throw new ArgumentException("repair <artifact> <shiny|nature|low> <output> | pack[-bag] <save> <collection> <output> | smoke <version> <collection> <output>");
+
+static int Sum(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
+static bool Alpha(PKM p)=>p is IAlphaReadOnly a && a.IsAlpha;
+static bool Valid(PKM p)=>p.ChecksumValid && new LegalityAnalysis(p).Valid;
+static bool Identity(PKM p, PKM src)=>p.Species==src.Species && p.Form==src.Form && p.Version==src.Version && p.Context==src.Context &&
+    p.ID32==src.ID32 && p.Language==src.Language && p.OriginalTrainerName==src.OriginalTrainerName && p.OriginalTrainerGender==src.OriginalTrainerGender && Alpha(p)==Alpha(src);
+static byte[] Serialize(PKM p){var bytes=new byte[p.SIZE_PARTY];p.WriteDecryptedDataParty(bytes);return bytes;}
+static string Digest(PKM p)=>Convert.ToHexString(SHA256.HashData(Serialize(p)));
+static string Clean(string s)=>s.Replace('\t',' ').Replace('\r',' ').Replace('\n',' ');
+static bool NativeCandidate(PKM p,PKM src,bool shiny)=>!p.IsEgg && Identity(p,src) && p.IsShiny==shiny && Valid(p);
+static PKM? Read(string file,EntityContext context)=>EntityFormat.GetFromBytes(File.ReadAllBytes(file),context);
+static string Extension(PKM p)=>"."+p.GetType().Name.ToLowerInvariant();
+static EntityContext Context(string f)=>Path.GetExtension(f).ToLowerInvariant() switch
+{
+    ".pb7"=>EntityContext.Gen7b,".pk8"=>EntityContext.Gen8,".pb8"=>EntityContext.Gen8b,
+    ".pa8"=>EntityContext.Gen8a,".pk9"=>EntityContext.Gen9,".pa9"=>EntityContext.Gen9a,_=>EntityContext.None
+};
+static void NewDir(string path){if(Directory.Exists(path)&&Directory.EnumerateFileSystemEntries(path).Any())throw new IOException("Output must be empty");Directory.CreateDirectory(path);}
+static void Repair(string input,string mode,string output)
+{
+    if(mode is not ("shiny" or "nature" or "low"))throw new ArgumentException("mode");
+    NewDir(output);
+    var manifest=Directory.GetFiles(input,"manifest.tsv",SearchOption.AllDirectories).Single();
+    var root=Path.GetDirectoryName(manifest)!;
+    var lines=File.ReadAllLines(manifest);
+    var header=lines[0].Split('\t');int Index(string key)=>Array.IndexOf(header,key);
+    using var log=new StreamWriter(Path.Combine(output,"quality-delta.tsv"));
+    log.WriteLine("Collection\tKey\tSpecies\tForm\tAlpha\tOldShiny\tNewShiny\tOldNature\tNewNature\tPreferredNature\tOldIV\tNewIV\tOldLevel\tNewLevel\tStatus\tEvidence");
+    int targeted=0,repaired=0,alternatives=0,invalid=0;
+    foreach(var line in lines.Skip(1))
+    {
+        var row=line.Split('\t');string Get(string key)=>row[Index(key)];
+        var group=Get("Collection");var key=Get("Key");
+        bool regular=group is "A-Normal" or "B-Shiny" || group.EndsWith("/Normal") || group.EndsWith("/Shiny");
+        bool pending=group.Contains("PendingLock",StringComparison.OrdinalIgnoreCase);
+        if(mode=="shiny"?!pending:!regular)continue;
+        if(!Enum.TryParse<Nature>(Get("RecommendedNature"),out var desired))continue;
+        if(mode=="nature" && Get("Nature")==Get("RecommendedNature"))continue;
+        var path=Directory.GetFiles(Path.Combine(root,group),key+".*").Single();
+        var ctx=Context(path);var src=Read(path,ctx)??throw new IOException("Unreadable "+path);
+        if(!Valid(src)){invalid++;continue;}
+        if(mode=="low" && src.CurrentLevel<=src.MetLevel)continue;
+        targeted++;
+        PKM? best=null;PKM? alt=null;string evidence="";
+        try
+        {
+            if(mode=="low")
+            {
+                var orig=new LegalityAnalysis(src).EncounterOriginal;
+                for(int level=src.MetLevel;level<src.CurrentLevel;level++)
+                {
+                    if(level==0)continue;
+                    var p=src.Clone();p.CurrentLevel=(byte)level;p.ResetPartyStats();p.RefreshChecksum();
+                    if(NativeCandidate(p,src,src.IsShiny)&&Equals(orig,new LegalityAnalysis(p).EncounterOriginal))
+                    {best=p;evidence="LOWER_SAME_ENCOUNTER_SAME_BUILD";break;}
+                    if(alt is not null)continue;
+                    p.SetMoveset();p.HealPP();p.ResetPartyStats();p.RefreshChecksum();
+                    if(NativeCandidate(p,src,src.IsShiny)&&Equals(orig,new LegalityAnalysis(p).EncounterOriginal))alt=p;
+                }
+                if(best is null && alt is not null){best=alt;alt=null;evidence="LOWER_WITH_LEVEL_COMPATIBLE_MOVES";}
+            }
+            else
+            {
+                var trainer=new SimpleTrainerInfo(src.Version){OT=src.OriginalTrainerName,ID32=src.ID32,Gender=src.OriginalTrainerGender,Language=src.Language};
+                var probe=src.Clone();
+                var orig=new LegalityAnalysis(src).EncounterOriginal;
+                bool wantShiny=mode=="shiny"||src.IsShiny;
+                // Exact species/form native encounters only. Evolution-chain targets that require
+                // further adaptation remain unresolved rather than being forced into a new form.
+                var all=EncounterMovesetGenerator.GenerateEncounters(probe,trainer,Array.Empty<ushort>(),src.Version)
+                    .Where(e=>e.Context==src.Context && e.Species==src.Species && e.Form==src.Form
+                        && e is not MysteryGift && e is not IFixedTrainer {IsFixedTrainer:true} && !e.IsEgg
+                        && (e is IAlphaReadOnly a && a.IsAlpha)==Alpha(src)
+                        && (wantShiny?e.Shiny!=Shiny.Never:!e.Shiny.IsShiny())).Distinct().ToList();
+                var list=all.OrderByDescending(e=>Equals(e,orig)).ThenByDescending(e=>e is IFlawlessIVCount f?f.FlawlessIVCount:0).Take(3).ToArray();
+                evidence=$"ExactNativeTemplates={all.Count};TestedAtMost={list.Length};TrainerContext=SimpleTrainerInfo;BoundedSearchNotLockProof";
+                foreach(var enc in list)
+                {
+                    if(enc is not IEncounterConvertible conv)continue;
+                    var crit=EncounterCriteria.Unrestricted with {Shiny=wantShiny?Shiny.Always:Shiny.Never,Nature=desired};
+                    // PLA shiny search first relaxes IV restrictions; simultaneous six-IV +
+                    // shiny + nature at a 50k seed cap is a poor initial search strategy.
+                    var strict=crit with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
+                    var stages=mode=="shiny"?new[]{crit,crit with {Nature=Nature.Random},strict}:new[]{strict,crit};
+                    foreach(var c in stages)
+                    {
+                        var p=conv.ConvertToPKM(trainer,c);
+                        if(p.Species!=src.Species||p.Form!=src.Form||p.MetLevel>src.CurrentLevel)continue;
+                        p.CurrentLevel=src.CurrentLevel;
+                        p.EV_HP=src.EV_HP;p.EV_ATK=src.EV_ATK;p.EV_DEF=src.EV_DEF;
+                        p.EV_SPA=src.EV_SPA;p.EV_SPD=src.EV_SPD;p.EV_SPE=src.EV_SPE;
+                        p.HeldItem=src.HeldItem;
+                        // Preserve source build when it remains legal; otherwise retain native moves.
+                        var native=p.Clone();native.ResetPartyStats();native.RefreshChecksum();
+                        p.SetMoves(new ushort[]{src.Move1,src.Move2,src.Move3,src.Move4});p.HealPP();p.ResetPartyStats();p.RefreshChecksum();
+                        if(!NativeCandidate(p,src,wantShiny))p=native;
+                        if(!NativeCandidate(p,src,wantShiny))continue;
+                        if(mode=="nature" && p.Nature!=desired)continue;
+                        p=BallChoice(p,src.Ball);
+                        bool noDowngrade=Sum(p)>=Sum(src) && (src.Nature!=desired||p.Nature==desired)
+                            && p.Move1==src.Move1&&p.Move2==src.Move2&&p.Move3==src.Move3&&p.Move4==src.Move4;
+                        if(noDowngrade){if(best is null||Sum(p)>Sum(best))best=p;}
+                        else if(alt is null || (p.Nature==desired && alt.Nature!=desired) || (p.Nature==alt.Nature&&Sum(p)>Sum(alt)))alt=p;
+                        if(best is not null && Sum(best)==186&&best.Nature==desired)break;
+                    }
+                    if(best is not null&&Sum(best)==186&&best.Nature==desired)break;
+                }
+            }
+            var chosen=best??alt;
+            if(chosen is null){Log(src,src,"UNRESOLVED",evidence);continue;}
+            string status=best is not null?"REPAIRED_CANDIDATE":"ALTERNATIVE_REQUIRES_QUALITY_REVIEW";
+            string target=Path.Combine(output,best is not null?"repairs":"alternatives",group.Replace("B-PendingLock","ShinyRecovered"));
+            Directory.CreateDirectory(target);
+            chosen.RefreshChecksum();var bytes=Serialize(chosen);var read=EntityFormat.GetFromBytes(bytes.ToArray(),ctx);
+            if(read is null || !Valid(read) || !Identity(read,chosen) || !Serialize(read).SequenceEqual(bytes))
+                throw new IOException("repair serialization readback");
+            File.WriteAllBytes(Path.Combine(target,key+Extension(chosen)),bytes);
+            if(best is not null)repaired++;else alternatives++;
+            Log(src,chosen,status,evidence);
+        }
+        catch(Exception ex){Log(src,src,"ERROR",Clean(ex.Message));invalid++;}
+        if(targeted%20==0)Console.WriteLine($"{mode}: targeted={targeted}, repaired={repaired}, alternatives={alternatives}");
+        void Log(PKM a,PKM b,string status,string detail)
+        {
+            log.WriteLine($"{group}\t{key}\t{a.Species}\t{a.Form}\t{Alpha(a)}\t{a.IsShiny}\t{b.IsShiny}\t{a.Nature}\t{b.Nature}\t{desired}\t{Sum(a)}\t{Sum(b)}\t{a.CurrentLevel}\t{b.CurrentLevel}\t{status}\t{Clean(detail)}");log.Flush();
+        }
+    }
+    var summary=$"Mode={mode} Targeted={targeted} Repaired={repaired} Alternatives={alternatives} Errors={invalid}";
+    File.WriteAllText(Path.Combine(output,"STATUS.txt"),summary+"\nBounded candidate repair, not complete coverage or proof of global minimum / shiny lock. Alternatives are not merged automatically.");
+    Console.WriteLine(summary);if(invalid>0)Environment.ExitCode=1;
+}
+static PKM BallChoice(PKM p,byte original)
+{
+    var analysis=new LegalityAnalysis(p);var storage=new Ball[BallApplicator.MaxBallSpanAlloc];
+    int count=BallApplicator.GetLegalBalls(storage,p,analysis);
+    var legal=storage.Take(count).ToArray();
+    var color=PersonalColorUtil.GetPreferredByColor(analysis.EncounterOriginal,PersonalColorUtil.GetColor(p)).ToArray();
+    foreach(var b in color.Where(b=>b>=Ball.Fast&&b<=Ball.Moon).Concat(legal.Where(b=>b>=Ball.Fast&&b<=Ball.Moon)).Append((Ball)original).Concat(color).Distinct())
+    {
+        if(!legal.Contains(b))continue;
+        var c=p.Clone();c.Ball=(byte)b;c.RefreshChecksum();
+        var la=new LegalityAnalysis(c);if(la.Valid&&Equals(analysis.EncounterOriginal,la.EncounterOriginal))return c;
+    }
+    return p;
+}
+static void Pack(string template,string collection,string output,bool bag,int limit=int.MaxValue)
+{
+    NewDir(output);var original=File.ReadAllBytes(template);var hash=SHA256.HashData(original);
+    var sav=SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
+    if(!sav.ChecksumsValid||!sav.IsVersionValid())throw new IOException("Invalid original save");
+    var files=Directory.GetFiles(collection,"*"+Extension(sav.BlankPKM),SearchOption.AllDirectories)
+        .Where(f=>!f.Contains("PendingLock",StringComparison.OrdinalIgnoreCase)&&!f.Contains("03-Exceptions")&&!f.Contains("alternatives"))
+        .OrderBy(f=>f,StringComparer.Ordinal).Take(limit).ToArray();
+    var entries=files.Select(f=>Read(f,sav.Context)??throw new IOException("Unreadable "+f)).ToArray();
+    if(entries.Length==0||entries.Any(p=>p.GetType()!=sav.PKMType||!Valid(p)||!sav.Personal.IsPresentInGame(p.Species,p.Form)))throw new IOException("No compatible valid entries");
+    var empty=Enumerable.Range(0,sav.SlotCount).Where(i=>sav.GetBoxSlotAtIndex(i).Species==0&&!sav.IsBoxSlotOverwriteProtected(i)).ToArray();
+    if(empty.Length==0)throw new IOException("No safe empty slots");
+    int part=0;using var log=new StreamWriter(Path.Combine(output,"packing.tsv"));
+    log.WriteLine("Part\tImported\tOriginalOccupied\tStatus");
+    var old=Enumerable.Range(0,sav.SlotCount).Select(sav.GetBoxSlotAtIndex).Where(p=>p.Species!=0).Select(Digest).ToArray();
+    var party=Enumerable.Range(0,sav.PartyCount).Select(i=>Digest(sav.GetPartySlotAtIndex(i))).ToArray();
+    foreach(var chunk in entries.Chunk(empty.Length))
+    {
+        var copy=sav.Clone();
+        var added=new List<string>();
+        for(int i=0;i<chunk.Length;i++)
+        {
+            var p=chunk[i].Clone();
+            copy.SetBoxSlotAtIndex(p,empty[i],EntityImportSettings.FromFlags(EntityImportFlags.Adapt|EntityImportFlags.Condition|EntityImportFlags.Checksum));
+            var written=copy.GetBoxSlotAtIndex(empty[i]);
+            if(!Identity(written,chunk[i])||written.Nature!=chunk[i].Nature||written.IsShiny!=chunk[i].IsShiny||written.Ball!=chunk[i].Ball||written.CurrentLevel!=chunk[i].CurrentLevel||Sum(written)!=Sum(chunk[i])||!Valid(written))
+                throw new IOException("Import adaptation changed core attributes or legality "+empty[i]);
+            added.Add(Digest(written));
+        }
+        if(copy is SAV7b gg)gg.FixStoragePreWrite();
+        var dir=Path.Combine(output,$"Part{++part:D2}");Directory.CreateDirectory(dir);
+        var expectedBag=bag?FillBag(copy,Path.Combine(dir,"inventory.tsv")):new Dictionary<ushort,int>();
+        var data=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray())??throw new IOException("Save readback failed");
+        if(!read.ChecksumsValid||read.Version!=sav.Version||read.OT!=sav.OT||read.Gender!=sav.Gender||read.ID32!=sav.ID32||read.Language!=sav.Language)throw new IOException("Carrier identity changed");
+        var actual=Enumerable.Range(0,read.SlotCount).Select(read.GetBoxSlotAtIndex).Where(p=>p.Species!=0).Select(Digest).Order().ToArray();
+        if(!actual.SequenceEqual(old.Concat(added).Order()))throw new IOException("Existing or inserted box data changed on serialization");
+        if(!Enumerable.Range(0,read.PartyCount).Select(i=>Digest(read.GetPartySlotAtIndex(i))).SequenceEqual(party))throw new IOException("Original party changed");
+        foreach(var pair in expectedBag)
+            if(read.Inventory.Pouches.SelectMany(p=>p.Items).Where(i=>i.Index==pair.Key).Sum(i=>i.Count)!=pair.Value)throw new IOException("Inventory readback "+pair.Key);
+        string name=sav.Context switch{EntityContext.Gen7b=>"savedata.bin",EntityContext.Gen8b=>"SaveData.bin",_=>"main"};
+        File.WriteAllBytes(Path.Combine(dir,name),data);
+        log.WriteLine($"{part}\t{chunk.Length}\t{old.Length}\tREADBACK_VALID");log.Flush();
+    }
+    if(!SHA256.HashData(File.ReadAllBytes(template)).SequenceEqual(hash))throw new IOException("Original file was modified");
+    File.WriteAllText(Path.Combine(output,"STATUS.txt"),"Candidate saves only. Original input unchanged. Bag targets are verified only where supported. Collection completeness is a separate gate.");
+}
+static Dictionary<ushort,int> FillBag(SaveFile save,string path)
+{
+    var bag=save.Inventory;var verified=new Dictionary<ushort,int>();
+    using var log=new StreamWriter(path);log.WriteLine("ItemID\tRequested\tFinal\tStatus");
+    var requests=new List<(ushort,int)>{(1,50),(50,100)};
+    if(save.Context is EntityContext.Gen8 or EntityContext.Gen8a or EntityContext.Gen9a)requests.Add((1128,300));
+    if(save.Context==EntityContext.Gen7b)requests.AddRange(Enumerable.Range(960,6).Select(i=>((ushort)i,100)));
+    ushort[] valuables=save.Context==EntityContext.Gen7b?[92,91]:save.Context==EntityContext.Gen8a?[1649,92,91]:[581,583,582,92,91];
+    foreach(var item in valuables)
+    {
+        var pouch=bag.Pouches.FirstOrDefault(p=>p.CanContain(item)&&bag.IsLegal(p.Type,item,1));
+        if(pouch is null)continue;
+        requests.Add((item,save.Context==EntityContext.Gen7b?200:bag.GetMaxCount(pouch.Type,item)));break;
+    }
+    foreach(var (item,requested) in requests)
+    {
+        var pouch=bag.Pouches.FirstOrDefault(p=>p.CanContain(item)&&bag.IsLegal(p.Type,item,1));
+        if(pouch is null){log.WriteLine($"{item}\t{requested}\t0\tUNSUPPORTED");continue;}
+        int current=pouch.Items.Where(i=>i.Index==item).Sum(i=>i.Count);
+        int target=Math.Max(current,bag.Clamp(pouch.Type,item,requested));
+        if(target>current)
+        {
+            if(pouch.GiveItem(bag,item,target-current)<0){log.WriteLine($"{item}\t{requested}\t{current}\tPOUCH_FULL");continue;}
+        }
+        int final=pouch.Items.Where(i=>i.Index==item).Sum(i=>i.Count);
+        if(final!=target)throw new IOException("Bag quantity mismatch "+item);
+        verified[item]=final;log.WriteLine($"{item}\t{requested}\t{final}\tCANDIDATE");
+    }
+    bag.CopyTo(save);return verified;
+}
