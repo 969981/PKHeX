@@ -118,3 +118,39 @@ jobs:
           name: Cindy-PackSmoke-${{ matrix.version }}
           path: smoke-output/
           if-no-files-found: warn
+
+  clean-pack-smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [SW, SH, SL, VL]
+        variant: [A-Normal, B-Shiny]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-Quality-Linux-x64
+          path: cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-Switch-Wave2-${{ matrix.version }}-max-CANDIDATES
+          run-id: 46800463350
+          github-token: ${{ github.token }}
+          path: source-artifact
+      - name: Run clean-copy full collection smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x cli/CindyQuality
+          mapfile -t groups < <(find source-artifact -type d -name '${{ matrix.variant }}')
+          test "${#groups[@]}" -eq 1
+          cli/CindyQuality smoke-clean ${{ matrix.version }} "${groups[0]}" smoke-output
+          cat smoke-output/packed/clear-audit.txt
+          cat smoke-output/packed/packing.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-CleanPackSmoke-${{ matrix.version }}-${{ matrix.variant }}
+          path: smoke-output/
+          if-no-files-found: warn
