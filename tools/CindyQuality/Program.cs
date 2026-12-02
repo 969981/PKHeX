@@ -2,7 +2,8 @@ using PKHeX.Core;
 using System.Security.Cryptography;
 
 EncounterEvent.RefreshMGDB();
-if(args.Length==4 && args[0]=="repair") Repair(args[1],args[2],args[3]);
+if(args.Length>=5 && args[0]=="merge") CindyMerge.Run(args[1],args[2],args[3],args[4],args.Skip(5).ToArray());
+else if(args.Length==4 && args[0]=="repair") Repair(args[1],args[2],args[3]);
 else if(args.Length==4 && args[0]=="pack") Pack(args[1],args[2],args[3],false);
 else if(args.Length==4 && args[0]=="pack-clean") Pack(args[1],args[2],args[3],false,clean:true);
 else if(args.Length==4 && args[0]=="pack-bag") Pack(args[1],args[2],args[3],true);
@@ -19,12 +20,12 @@ else if(args.Length==4 && args[0] is ("smoke" or "smoke-clean"))
         Pack(template,args[2],Path.Combine(args[3],"packed"),false,clean:true,syntheticCarrier:seeded);
     }
 }
-else throw new ArgumentException("repair <artifact> <shiny|nature|low> <output> | pack[-bag|-clean] <save> <collection> <output> | smoke[-clean] <version> <collection> <output>");
+else throw new ArgumentException("merge <baseline> <group> <max|low> <output> [batches...] | repair <artifact> <shiny|nature|low> <output> | pack[-bag|-clean] <save> <collection> <output> | smoke[-clean] <version> <collection> <output>");
 
 static int Sum(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
 static bool Alpha(PKM p)=>p is IAlphaReadOnly a && a.IsAlpha;
 static bool Valid(PKM p)=>p.ChecksumValid && new LegalityAnalysis(p).Valid;
-static bool Identity(PKM p, PKM src)=>p.Species==src.Species && p.Form==src.Form && p.Version==src.Version && p.Context==src.Context &&
+static bool Identity(PKM p, PKM src)=>CindyMerge.Key(p)==CindyMerge.Key(src) && p.Version==src.Version && p.Context==src.Context &&
     p.ID32==src.ID32 && p.Language==src.Language && p.OriginalTrainerName==src.OriginalTrainerName && p.OriginalTrainerGender==src.OriginalTrainerGender && Alpha(p)==Alpha(src);
 static byte[] Serialize(PKM p){var bytes=new byte[p.SIZE_PARTY];p.WriteDecryptedDataParty(bytes);return bytes;}
 static string Digest(PKM p)=>Convert.ToHexString(SHA256.HashData(Serialize(p)));
@@ -174,6 +175,7 @@ static SaveFile Pack(string template,string collection,string output,bool bag,in
         .Where(f=>!f.Contains("PendingLock",StringComparison.OrdinalIgnoreCase)&&!f.Contains("03-Exceptions")&&!f.Contains("alternatives"))
         .OrderBy(f=>f,StringComparer.Ordinal).Take(limit).ToArray();
     var entries=files.Select(f=>Read(f,sav.Context)??throw new IOException("Unreadable "+f)).ToArray();
+    if(clean&&files.Zip(entries).Any(x=>Path.GetFileNameWithoutExtension(x.First)!=CindyMerge.Key(x.Second)))throw new IOException("File key does not match native dex identity");
     if(entries.Length==0||entries.Any(p=>p.GetType()!=sav.PKMType||!Valid(p)||!sav.Personal.IsPresentInGame(p.Species,p.Form)))throw new IOException("No compatible valid entries");
     var party=Enumerable.Range(0,sav.PartyCount).Select(i=>Digest(sav.GetPartySlotAtIndex(i))).ToArray();
     var inventoryBefore=sav.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).ToArray();
@@ -182,7 +184,7 @@ static SaveFile Pack(string template,string collection,string output,bool bag,in
     {
         if(sav.Context is not (EntityContext.Gen8 or EntityContext.Gen9))throw new IOException("Clean mode currently supports SWSH and SV only");
         if(entries.Any(p=>p.IsEgg)||entries.Select(p=>p.IsShiny).Distinct().Count()!=1)throw new IOException("Select a single homogeneous non-egg collection");
-        if(entries.Select(p=>(p.Species,p.Form)).Distinct().Count()!=entries.Length)throw new IOException("Duplicate species/form within clean collection");
+        if(entries.Select(p=>CindyMerge.Key(p)).Distinct(StringComparer.Ordinal).Count()!=entries.Length)throw new IOException("Duplicate species/form/argument within clean collection");
         var protectedBefore=Enumerable.Range(0,sav.SlotCount).Where(i=>sav.IsBoxSlotOverwriteProtected(i)).Select(i=>(i,Digest(sav.GetBoxSlotAtIndex(i)))).ToArray();
         sav=sav.Clone();
         cleared=sav.ClearBoxes();
