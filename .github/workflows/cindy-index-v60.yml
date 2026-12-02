@@ -1,0 +1,82 @@
+name: Cindy V6.0 category coverage inventory
+on:
+  push:
+    branches: [ci/cindy-switch-merge-v5]
+    paths:
+      - tools/CindyAudit/index_collection.py
+      - .github/workflows/cindy-index-v60.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: SW
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SW-max-CANDIDATES
+          - key: SH
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SH-max-CANDIDATES
+          - key: BD
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-BD-max-CANDIDATES
+          - key: SP
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SP-max-CANDIDATES
+          - key: SL
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SL-max-CANDIDATES
+          - key: VL
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-VL-max-CANDIDATES
+          - key: GE
+            run: 46801696414
+            artifact: Cindy-Switch-NativeV2-GE-max-CANDIDATES
+          - key: GP
+            run: 46801696414
+            artifact: Cindy-Switch-NativeV2-GP-max-CANDIDATES
+          - key: PLA
+            run: 46798669506
+            artifact: Cindy-Switch-V1-PLA-max-CANDIDATES
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: source
+      - run: python3 tools/CindyAudit/index_collection.py source audit '${{ matrix.key }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cindy-IndexV60-${{ matrix.key }}
+          path: audit/
+  aggregate:
+    needs: index
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Cindy-IndexV60-*
+          path: index
+      - run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          games=[json.loads(p.read_text()) for p in sorted(Path('index').rglob('summary.json'))]
+          assert len(games)==9
+          result={'games':games,'total_manifest_entries':sum(g['manifest_entries'] for g in games),'ZA':'pending seeded collection generation'}
+          Path('summary.json').write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cindy-IndexV60-Combined
+          path: |
+            summary.json
+            index/
