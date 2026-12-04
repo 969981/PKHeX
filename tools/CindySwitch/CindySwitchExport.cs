@@ -184,6 +184,9 @@ public static class CindySwitchExport
         bool Legal(PKM p)=>p.Species!=0&&!p.IsEgg&&p.GetType()==save.PKMType&&save.Personal.IsPresentInGame(p.Species,p.Form)&&p.ChecksumValid&&new LegalityAnalysis(p).Valid;
         bool IdentityOK(PKM p)=>Own(p,save)&&p.Language==(int)LanguageID.ChineseS||new LegalityAnalysis(p).EncounterOriginal is MysteryGift;
         var seed=new List<PKM>();
+        using var cross=new StreamWriter(Path.Combine(output,"cross-format-audit.tsv"));
+        cross.WriteLine("Species\tForm\tSource\tDestination\tStage\tDetail");
+        void Cross(PKM p,string stage,string detail){cross.WriteLine($"{p.Species}\t{p.Form}\t{p.Version}\t{version}\t{stage}\t{detail.Replace('\t',' ').Replace('\r',' ').Replace('\n',' ')}");cross.Flush();}
         foreach(var manifest in Directory.GetFiles(source,"manifest.tsv",SearchOption.AllDirectories))
         {
             var root=Path.GetDirectoryName(manifest)!;var lines=File.ReadAllLines(manifest);var columns=lines[0].Split('\t');
@@ -196,14 +199,30 @@ public static class CindySwitchExport
                 if(files.Length!=1)throw new IOException("Seed file missing or ambiguous");
                 var context=Path.GetExtension(files[0]).ToLowerInvariant() switch {".pb7"=>EntityContext.Gen7b,".pk8"=>EntityContext.Gen8,".pb8"=>EntityContext.Gen8b,".pa8"=>EntityContext.Gen8a,".pk9"=>EntityContext.Gen9,".pa9"=>EntityContext.Gen9a,_=>EntityContext.None};
                 var p=EntityFormat.GetFromBytes(File.ReadAllBytes(files[0]),context);
-                if(p is null||!p.ChecksumValid||p.IsEgg||!new LegalityAnalysis(p).Valid||!IdentityOK(p))continue;
+                if(p is null||!p.ChecksumValid||p.IsEgg)continue;
+                bool relevant=SpeciesCategory.IsLegendary(p.Species)||SpeciesCategory.IsSubLegendary(p.Species)||SpeciesCategory.IsMythical(p.Species);
+                if(!new LegalityAnalysis(p).Valid||!IdentityOK(p)){if(relevant)Cross(p,"SOURCE_REJECTED","source legality or trainer mismatch");continue;}
                 if(p.GetType()!=save.PKMType)
                 {
                     if(save.Context==EntityContext.Gen7b||!save.Personal.IsPresentInGame(p.Species,p.Form)||!(SpeciesCategory.IsLegendary(p.Species)||SpeciesCategory.IsSubLegendary(p.Species)||SpeciesCategory.IsMythical(p.Species)))continue;
                     var origin=p.Version;var trainer=p.OriginalTrainerName;var id=p.ID32;var gender=p.OriginalTrainerGender;var wasShiny=p.IsShiny;
-                    try{p=EntityConverter.ConvertToType(p,save.PKMType,out _);}catch{continue;}
-                    if(p is null||p.Version!=origin||p.OriginalTrainerName!=trainer||p.ID32!=id||p.OriginalTrainerGender!=gender||p.IsShiny!=wasShiny)continue;
+                    var original=p;
+                    try
+                    {
+                        p=EntityConverter.ConvertToType(p,save.PKMType,out var result);
+                        if(p is null){Cross(original,"NO_CONVERSION",result.ToString());continue;}
+                        if(result is not EntityConverterResult.Success){Cross(original,"CONVERSION_REJECTED",result.ToString());continue;}
+                    }
+                    catch(Exception ex){Cross(original,"CONVERSION_ERROR",ex.GetType().Name+" "+ex.Message);continue;}
+                    if(p.Version!=origin||p.OriginalTrainerName!=trainer||p.ID32!=id||p.OriginalTrainerGender!=gender||p.IsShiny!=wasShiny){Cross(original,"IDENTITY_CHANGED","origin/OT/ID/gender/shiny mismatch");continue;}
                     p.RefreshChecksum();
+                    var check=new LegalityAnalysis(p);
+                    if(!check.Valid)
+                    {
+                        Cross(original,"DESTINATION_INVALID",check.Report());continue;
+                    }
+                    if(!Legal(p)||!IdentityOK(p)){Cross(original,"DESTINATION_REJECTED","context or trainer mismatch");continue;}
+                    Cross(original,"DESTINATION_VALID","native HOME-format conversion; actual HOME transfer not verified");
                 }
                 if(Legal(p)&&IdentityOK(p))seed.Add(p);
             }
@@ -294,14 +313,14 @@ public static class CindySwitchExport
                     var trainer=new SimpleTrainerInfo(origin){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
                     var encounters=EncounterMovesetGenerator.GenerateEncounters(nativeProbe,trainer,Array.Empty<ushort>(),origin)
                         .Where(e=>e.Context==save.Context&&e.Species==t.Species&&e.Form==0&&!e.IsEgg&&e is not MysteryGift&&e is not IFixedTrainer {IsFixedTrainer:true}&&(t.Shiny?e.Shiny!=Shiny.Never:!e.Shiny.IsShiny()))
-                        .Distinct().OrderByDescending(e=>e is IFlawlessIVCount x?x.FlawlessIVCount:0).Take(16).ToArray();
+                        .Distinct().OrderByDescending(e=>e is IFlawlessIVCount x?x.FlawlessIVCount:0).Take(48).ToArray();
                     foreach(var enc in encounters)
                     {
                         if(enc is not IEncounterConvertible conv)continue;
                         var crit=EncounterCriteria.Unrestricted with {Shiny=t.Shiny?Shiny.Always:Shiny.Never,Nature=desired};
                         var strict=crit with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
                         foreach(var criteria in new[]{strict,crit})
-                        for(int trial=0;trial<3;trial++)
+                        for(int trial=0;trial<8;trial++)
                         {
                             attempts++;
                             try{var p=conv.ConvertToPKM(trainer,criteria);p.RefreshChecksum();Offer(p);}catch(Exception ex){Console.WriteLine($"{t.Key} encounter {ex.GetType().Name}");}
