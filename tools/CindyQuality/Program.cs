@@ -7,6 +7,7 @@ else if(args.Length==3 && args[0]=="audit-customer-save") AuditCustomerSave(args
 else if(args.Length==3 && args[0]=="customer-bag-only") CustomerBagOnly(args[1],args[2]);
 else if(args.Length==2 && args[0]=="inspect-save") InspectSave(args[1]);
 else if(args.Length==4 && args[0]=="pack-native") Pack(args[1],args[2],args[3],false,native:true);
+else if(args.Length==4 && args[0]=="pack-cindy-clean") Pack(args[1],args[2],args[3],false,clean:true,categoryClean:true,customer:true,cindy:true);
 else if(args.Length==4 && args[0]=="pack-customer-clean") Pack(args[1],args[2],args[3],false,clean:true,categoryClean:true,customer:true);
 else if(args.Length==4 && args[0]=="pack-customer") Pack(args[1],args[2],args[3],false,customer:true);
 else if(args.Length==4 && args[0]=="pack-paired-category-clean") Pack(args[1],args[2],args[3],false,clean:true,categoryClean:true,paired:true);
@@ -286,7 +287,7 @@ static void InspectSave(string path)
     var data=new { Version=sav.Version.ToString(), Context=sav.Context.ToString(), Format=sav.BlankPKM.GetType().Name, ChecksumsValid=sav.ChecksumsValid, VersionValid=sav.IsVersionValid(), Slots=sav.SlotCount, Occupied=Enumerable.Range(0,sav.SlotCount).Count(i=>sav.GetBoxSlotAtIndex(i).Species!=0), Protected=Enumerable.Range(0,sav.SlotCount).Count(i=>sav.IsBoxSlotOverwriteProtected(i)), SafeEmpty=Enumerable.Range(0,sav.SlotCount).Count(i=>sav.GetBoxSlotAtIndex(i).Species==0&&!sav.IsBoxSlotOverwriteProtected(i)), Party=sav.PartyCount, SHA256=Convert.ToHexString(SHA256.HashData(bytes)) };
     Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(data));if(!data.ChecksumsValid||!data.VersionValid)throw new IOException("Save invalid");
 }
-static SaveFile Pack(string template,string collection,string output,bool bag,int limit=int.MaxValue,bool clean=false,SaveFile? syntheticCarrier=null,bool native=false,bool categoryClean=false,bool paired=false,bool customer=false)
+static SaveFile Pack(string template,string collection,string output,bool bag,int limit=int.MaxValue,bool clean=false,SaveFile? syntheticCarrier=null,bool native=false,bool categoryClean=false,bool paired=false,bool customer=false,bool cindy=false)
 {
     NewDir(output);var original=syntheticCarrier is null?File.ReadAllBytes(template):Array.Empty<byte>();var hash=SHA256.HashData(original);
     var sav=syntheticCarrier?.Clone()??SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
@@ -303,10 +304,20 @@ static SaveFile Pack(string template,string collection,string output,bool bag,in
     if(native&&entries.Any(p=>p.Version!=sav.Version))throw new IOException("Native version mismatch: "+sav.Version+" vs "+string.Join(",",entries.Select(p=>p.Version).Distinct()));
     var party=Enumerable.Range(0,sav.PartyCount).Select(i=>Digest(sav.GetPartySlotAtIndex(i))).ToArray();
     var inventoryBefore=sav.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).ToArray();
+    if(cindy)
+    {
+        if(!customer||!clean||syntheticCarrier is not null)throw new IOException("Cindy identity only for explicit real customer clean copy");
+        var before=sav;var copy=sav.Clone();copy.OT="Cindy";copy.Gender=1;copy.ID32=1234555555u;
+        if(copy.OT!="Cindy"||copy.Gender!=1||copy.ID32!=1234555555u||copy.DisplayTID!=555555||copy.Language!=before.Language)throw new IOException("Cindy identity assignment failed");
+        if(!Enumerable.Range(0,copy.PartyCount).Select(i=>Digest(copy.GetPartySlotAtIndex(i))).SequenceEqual(party))throw new IOException("Party changed by identity setter");
+        if(!Enumerable.Range(0,before.SlotCount).Select(i=>Digest(before.GetBoxSlotAtIndex(i))).SequenceEqual(Enumerable.Range(0,copy.SlotCount).Select(i=>Digest(copy.GetBoxSlotAtIndex(i)))))throw new IOException("Box changed by identity setter");
+        sav=copy;
+        File.WriteAllText(Path.Combine(output,"identity-audit.txt"),$"Before={before.OT};Gender={before.Gender};ID32={before.ID32};DisplayTID={before.DisplayTID};Language={before.Language}\nAfter={sav.OT};Gender={sav.Gender};ID32={sav.ID32};DisplayTID={sav.DisplayTID};Language={sav.Language}\nIdentity fields only: appearance/story/party not changed. Original trainer identity of existing Pokémon is not rewritten.");
+    }
     int cleared=0;
     if(clean)
     {
-        if(sav.Context is not (EntityContext.Gen8 or EntityContext.Gen9))throw new IOException("Clean mode currently supports SWSH and SV only");
+        if(!cindy&&sav.Context is not (EntityContext.Gen8 or EntityContext.Gen9))throw new IOException("Clean mode currently supports SWSH and SV only");
         if(categoryClean&&(Path.GetFileName(Path.TrimEndingDirectorySeparator(collection)) is not ("01-Opening" or "D-Events")||files.Select(Path.GetFileName).Distinct(StringComparer.Ordinal).Count()!=files.Length))throw new IOException("Category clean only accepts one explicit customer/event collection with unique filenames");
         if(!categoryClean&&(entries.Any(p=>p.IsEgg)||entries.Select(p=>p.IsShiny).Distinct().Count()!=1))throw new IOException("Select a single homogeneous non-egg collection");
         if(!categoryClean&&entries.Select(p=>CindyMerge.Key(p)).Distinct(StringComparer.Ordinal).Count()!=entries.Length)throw new IOException("Duplicate species/form/argument within clean collection");
@@ -318,6 +329,23 @@ static SaveFile Pack(string template,string collection,string output,bool bag,in
     }
     var empty=Enumerable.Range(0,sav.SlotCount).Where(i=>sav.GetBoxSlotAtIndex(i).Species==0&&!sav.IsBoxSlotOverwriteProtected(i)).ToArray();
     if(empty.Length==0)throw new IOException("No safe empty slots");
+    if(cindy)
+    {
+        using var gate=new StreamWriter(Path.Combine(output,"customer-import-gate.tsv"));
+        gate.WriteLine("File\tStatus\tOriginalValid\tWrittenValid\tIdentity\tExactBuild\tReport");
+        var ok=new List<PKM>();
+        for(int i=0;i<entries.Length;i++)
+        {
+            var p=entries[i];var scratch=sav.Clone();
+            scratch.SetBoxSlotAtIndex(p.Clone(),empty[0],EntityImportSettings.FromFlags(EntityImportFlags.Adapt|EntityImportFlags.Condition|EntityImportFlags.Checksum));
+            var w=scratch.GetBoxSlotAtIndex(empty[0]);var la=new LegalityAnalysis(w);
+            bool accept=Identity(w,p)&&ExactBuild(w,p)&&w.Nature==p.Nature&&w.CurrentLevel==p.CurrentLevel&&w.IsShiny==p.IsShiny&&w.IsEgg==p.IsEgg&&w.Ball==p.Ball&&Valid(w);
+            gate.WriteLine($"{Path.GetFileName(files[i])}\t{(accept?"ACCEPTED":"QUARANTINED")}\t{Valid(p)}\t{Valid(w)}\t{Identity(w,p)}\t{ExactBuild(w,p)}\t{(la.Valid?"":Clean(la.Report()))}");
+            if(accept)ok.Add(p);
+        }
+        entries=ok.ToArray();
+        if(entries.Length==0)throw new IOException("No accepted customer candidates");
+    }
     if(clean&&entries.Length>empty.Length)throw new IOException($"Single-save collection does not fit: {entries.Length}/{empty.Length}");
     int part=0;using var log=new StreamWriter(Path.Combine(output,"packing.tsv"));
     log.WriteLine("Part\tImported\tOriginalOccupied\tStatus");
@@ -356,7 +384,7 @@ static SaveFile Pack(string template,string collection,string output,bool bag,in
         log.WriteLine($"{part}\t{chunk.Length}\t{old.Length}\t{(syntheticCarrier is not null?"IN_MEMORY_SMOKE_VALID":"READBACK_VALID")}");log.Flush();
     }
     if(syntheticCarrier is null&&!SHA256.HashData(File.ReadAllBytes(template)).SequenceEqual(hash))throw new IOException("Original file was modified");
-    File.WriteAllText(Path.Combine(output,"clear-audit.txt"),$"Version={sav.Version}; Native={native}; Paired={paired}; Customer={customer}; OriginVersions={string.Join(",",entries.Select(p=>p.Version).Distinct())}; CategoryClean={categoryClean}; Clean={clean}; Cleared={cleared}; ProtectedOrRemaining={old.Length}; SafeCapacity={empty.Length}; Entries={entries.Length}; Parts={part}; Synthetic={syntheticCarrier is not null}; OriginalSHA256={(syntheticCarrier is null?Convert.ToHexString(hash):"NOT_APPLICABLE")}");
+    File.WriteAllText(Path.Combine(output,"clear-audit.txt"),$"Version={sav.Version}; Native={native}; Paired={paired}; Customer={customer}; CindyIdentity={cindy}; OriginVersions={string.Join(",",entries.Select(p=>p.Version).Distinct())}; CategoryClean={categoryClean}; Clean={clean}; Cleared={cleared}; ProtectedOrRemaining={old.Length}; SafeCapacity={empty.Length}; Entries={entries.Length}; Parts={part}; Synthetic={syntheticCarrier is not null}; OriginalSHA256={(syntheticCarrier is null?Convert.ToHexString(hash):"NOT_APPLICABLE")}");
     File.WriteAllText(Path.Combine(output,"STATUS.txt"),syntheticCarrier is null?"Candidate saves only. Original input unchanged. Bag targets are verified only where supported. Collection completeness is a separate gate.":"IN_MEMORY_SMOKE_ONLY: no export or retail save readback. No deliverable save generated.");
     return last??throw new IOException("No packed part");
 }
