@@ -194,8 +194,18 @@ public static class CindySwitchExport
                 if(group is not ("A-Normal" or "B-Shiny" or "C-Customer/01-Opening" or "D-Events"))continue;
                 var files=Directory.GetFiles(Path.Combine(root,group),Get("Key")+".*");
                 if(files.Length!=1)throw new IOException("Seed file missing or ambiguous");
-                var p=EntityFormat.GetFromBytes(File.ReadAllBytes(files[0]),save.Context);
-                if(p is not null&&Legal(p)&&IdentityOK(p))seed.Add(p);
+                var context=Path.GetExtension(files[0]).ToLowerInvariant() switch {".pb7"=>EntityContext.Gen7b,".pk8"=>EntityContext.Gen8,".pb8"=>EntityContext.Gen8b,".pa8"=>EntityContext.Gen8a,".pk9"=>EntityContext.Gen9,".pa9"=>EntityContext.Gen9a,_=>EntityContext.None};
+                var p=EntityFormat.GetFromBytes(File.ReadAllBytes(files[0]),context);
+                if(p is null||!p.ChecksumValid||p.IsEgg||!new LegalityAnalysis(p).Valid||!IdentityOK(p))continue;
+                if(p.GetType()!=save.PKMType)
+                {
+                    if(save.Context==EntityContext.Gen7b||!save.Personal.IsPresentInGame(p.Species,p.Form)||!(SpeciesCategory.IsLegendary(p.Species)||SpeciesCategory.IsSubLegendary(p.Species)||SpeciesCategory.IsMythical(p.Species)))continue;
+                    var origin=p.Version;var trainer=p.OriginalTrainerName;var id=p.ID32;var gender=p.OriginalTrainerGender;var wasShiny=p.IsShiny;
+                    try{p=EntityConverter.ConvertToType(p,save.PKMType,out _);}catch{continue;}
+                    if(p is null||p.Version!=origin||p.OriginalTrainerName!=trainer||p.ID32!=id||p.OriginalTrainerGender!=gender||p.IsShiny!=wasShiny)continue;
+                    p.RefreshChecksum();
+                }
+                if(Legal(p)&&IdentityOK(p))seed.Add(p);
             }
         }
         if(seed.Count==0)throw new IOException("No valid seed pool");
@@ -205,7 +215,7 @@ public static class CindySwitchExport
         bool lg=save.Context==EntityContext.Gen7b;
         if(lg)
         {
-            Add(1);Add(7);Add(4,false,Nature.Adamant,0,10,"physical");Add(4,false,Nature.Modest,0,52,"special");
+            Add(1);Add(7);Add(4,false,Nature.Adamant,0,0,"physical");Add(4,false,Nature.Modest,0,0,"special");
             Add(130,true);Add(147);Add(144);Add(145);Add(146);Add(150);Add(151,true);Add(808);Add(809);
         }
         else
@@ -241,7 +251,11 @@ public static class CindySwitchExport
                 if(!Matches(p))return;
                 var q=p.Clone();
                 if(t.Item!=0)q.HeldItem=t.Item;
-                else if(new LegalityAnalysis(q).EncounterOriginal is not MysteryGift)q=CustomerItem(q,save);
+                else if(new LegalityAnalysis(q).EncounterOriginal is not MysteryGift)
+                {
+                    int item=q.Species switch {888=>1103,889=>1104,483=>135,484=>136,487=>112,380 or 381=>225,_=>0};
+                    if(item!=0&&q.HeldItem==0){var withItem=q.Clone();withItem.HeldItem=item;withItem.RefreshChecksum();if(Matches(withItem))q=withItem;}
+                }
                 if(t.Move!=0)q.SetMoves(new ushort[]{t.Move,0,0,0});
                 q.HealPP();q.ResetPartyStats();q.RefreshChecksum();
                 if(!Matches(q)||!Required(q))return;
@@ -270,6 +284,33 @@ public static class CindySwitchExport
                 if(best is null||Rank(q).CompareTo(Rank(best))>0)best=q;
             }
             foreach(var p in seed.Where(p=>p.Species==t.Species&&p.IsShiny==t.Shiny&&p.Form==0).OrderBy(p=>p.CurrentLevel))Offer(p);
+            if(best is null||!Full(best))
+            {
+                // Reroll native encounter correlations rather than editing nature/IVs on a fixed PID.
+                var nativeProbe=save.BlankPKM;nativeProbe.Species=t.Species;nativeProbe.Form=0;
+                foreach(var origin in seed.Where(p=>p.Species==t.Species&&p.Context==save.Context).Select(p=>p.Version).Prepend(version).Distinct())
+                {
+                    if(best is not null&&Full(best))break;
+                    var trainer=new SimpleTrainerInfo(origin){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
+                    var encounters=EncounterMovesetGenerator.GenerateEncounters(nativeProbe,trainer,Array.Empty<ushort>(),origin)
+                        .Where(e=>e.Context==save.Context&&e.Species==t.Species&&e.Form==0&&!e.IsEgg&&e is not MysteryGift&&e is not IFixedTrainer {IsFixedTrainer:true}&&(t.Shiny?e.Shiny!=Shiny.Never:!e.Shiny.IsShiny()))
+                        .Distinct().OrderByDescending(e=>e is IFlawlessIVCount x?x.FlawlessIVCount:0).Take(16).ToArray();
+                    foreach(var enc in encounters)
+                    {
+                        if(enc is not IEncounterConvertible conv)continue;
+                        var crit=EncounterCriteria.Unrestricted with {Shiny=t.Shiny?Shiny.Always:Shiny.Never,Nature=desired};
+                        var strict=crit with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
+                        foreach(var criteria in new[]{strict,crit})
+                        for(int trial=0;trial<3;trial++)
+                        {
+                            attempts++;
+                            try{var p=conv.ConvertToPKM(trainer,criteria);p.RefreshChecksum();Offer(p);}catch(Exception ex){Console.WriteLine($"{t.Key} encounter {ex.GetType().Name}");}
+                            if(best is not null&&Full(best))break;
+                        }
+                        if(best is not null&&Full(best))break;
+                    }
+                }
+            }
             if(best is null||!Full(best))
             {
                 var name=SpeciesName.GetSpeciesName(t.Species,(int)LanguageID.English);
