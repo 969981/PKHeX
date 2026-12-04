@@ -1,0 +1,128 @@
+name: Cindy V6.2 customer opening roster
+on:
+  push:
+    branches: [ci/cindy-switch-merge-v5]
+    paths:
+      - .github/workflows/cindy-customer-v62.yml
+      - tools/CindySwitch/CindySwitchExport.cs
+      - tools/CindySwitch/Program.cs
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  customer:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - game: GP
+            run: 46801696414
+            own: Cindy-Switch-NativeV2-GP-max-CANDIDATES
+            paired: Cindy-Switch-NativeV2-GE-max-CANDIDATES
+          - game: GE
+            run: 46801696414
+            own: Cindy-Switch-NativeV2-GE-max-CANDIDATES
+            paired: Cindy-Switch-NativeV2-GP-max-CANDIDATES
+          - game: SW
+            run: 46800463350
+            own: Cindy-Switch-Wave2-SW-max-CANDIDATES
+            paired: Cindy-Switch-Wave2-SH-max-CANDIDATES
+          - game: SH
+            run: 46800463350
+            own: Cindy-Switch-Wave2-SH-max-CANDIDATES
+            paired: Cindy-Switch-Wave2-SW-max-CANDIDATES
+          - game: BD
+            run: 46800463350
+            own: Cindy-Switch-Wave2-BD-max-CANDIDATES
+            paired: Cindy-Switch-Wave2-SP-max-CANDIDATES
+          - game: SP
+            run: 46800463350
+            own: Cindy-Switch-Wave2-SP-max-CANDIDATES
+            paired: Cindy-Switch-Wave2-BD-max-CANDIDATES
+          - game: SL
+            run: 46800463350
+            own: Cindy-Switch-Wave2-SL-max-CANDIDATES
+            paired: Cindy-Switch-Wave2-VL-max-CANDIDATES
+          - game: VL
+            run: 46800463350
+            own: Cindy-Switch-Wave2-VL-max-CANDIDATES
+            paired: Cindy-Switch-Wave2-SL-max-CANDIDATES
+          - game: PLA
+            run: 46798669506
+            own: Cindy-Switch-V1-PLA-max-CANDIDATES
+            paired: none
+          - game: ZA
+            run: 46842385499
+            own: Cindy-ZA-V60-ZA-max-CANDIDATES
+            paired: none
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 969981/PKHeX-Plugins_CHS
+          ref: 9ca5e599a9f7a85869248c3ca9ae614dd393137a
+          path: PKHeX-Plugins/PKHeX-Plugins_CHS
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install candidate exporter and prefer true 6V
+        shell: pwsh
+        run: |
+          $plugin = 'PKHeX-Plugins/PKHeX-Plugins_CHS/PKHeX.Core.AutoMod/Enhancements'
+          Copy-Item tools/CindySwitch/CindySwitchExport.cs "$plugin/CindySwitchExport.cs"
+          Copy-Item tools/CindySwitch/CindySwitchFingerprint.cs "$plugin/CindySwitchFingerprint.cs"
+          $p = "$plugin/LivingDexRecommendedBuild.cs"
+          $s = Get-Content $p -Raw
+          $s = $s.Replace('var atk = Nature is Nature.Timid or Nature.Quiet ? 0 : 31;', 'var atk = 31;').Replace('var spe = Nature is Nature.Brave or Nature.Quiet ? 0 : 31;', 'var spe = 31;')
+          Set-Content $p $s -Encoding utf8
+          $p = "$plugin/ModLogic.cs"
+          $s = Get-Content $p -Raw
+          $s = $s.Replace('var attack = profile.Nature is Nature.Timid or Nature.Quiet ? 0 : 31;', 'var attack = 31;').Replace('var speed = profile.Nature is Nature.Brave or Nature.Quiet ? 0 : 31;', 'var speed = 31;')
+          Set-Content $p $s -Encoding utf8
+          $p = 'PKHeX-Plugins/PKHeX-Plugins_CHS/PKHeX.Core.AutoMod/AutoMod/APILegality.cs'
+          $s = Get-Content $p -Raw
+          $sig = 'internal static GameVersion[] FilteredGameList(PKM template, GameVersion destVer, bool batchEdit, IBattleTemplate set)'
+          $pattern = [regex]::Escape($sig) + '\s*\{'
+          if ([regex]::Matches($s, $pattern).Count -ne 1) { throw 'Strict native patch anchor mismatch' }
+          $s = [regex]::Replace($s, $pattern, { param($m) $m.Value + "`n        if (System.Environment.GetEnvironmentVariable(`"CINDY_STRICT_NATIVE`") == `"1`") return [destVer];" })
+          Set-Content $p $s -Encoding utf8
+      - name: Build candidate CLI
+        shell: pwsh
+        run: |
+          dotnet build tools/CindySwitch/CindySwitch.csproj -c Release 2>&1 | Tee-Object build.log
+          exit $LASTEXITCODE
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.own }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: seed/own
+      - uses: actions/download-artifact@v4
+        if: matrix.paired != 'none'
+        with:
+          name: ${{ matrix.paired }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: seed/paired
+      - name: Generate customer-only opening roster
+        env:
+          CINDY_STRICT_NATIVE: '0'
+        shell: pwsh
+        run: |
+          dotnet run --no-build --project tools/CindySwitch/CindySwitch.csproj -c Release -- customer ${{ matrix.game }} seed output 2>&1 | Tee-Object generation.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cindy-CustomerV62-${{ matrix.game }}
+          path: |
+            output/
+            generation.log
+            build.log
+          if-no-files-found: warn
