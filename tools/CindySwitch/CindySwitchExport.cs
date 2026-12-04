@@ -164,6 +164,153 @@ public static class CindySwitchExport
         File.WriteAllText(Path.Combine(root,"STATUS.txt"),"CANDIDATES ONLY. A/B native-origin and legality filtered; lock proof, independent full form coverage, global minimum-level proof, C customer set completeness, gift-region coverage, original save insertion and post-write verification are pending. Never treat this as final delivery.");
     }
 
+
+    // Customer-specific opening roster. Does not regenerate unrelated living dex entries.
+    public static void CustomerRun(GameVersion version,string source,string output)
+    {
+        Directory.CreateDirectory(output);
+        var save=BlankSaveFile.Get(version,"Cindy",LanguageID.ChineseS);
+        save.OT="Cindy";save.Gender=1;save.Language=(int)LanguageID.ChineseS;save.DisplayTID=555555;
+        using var scope=APILegality.EnterSettingsScope();
+        APILegality.UseTrainerData=false;
+        APILegality.GameVersionPriority=GameVersionPriorityType.PriorityOrder;
+        APILegality.PriorityOrder=[version];
+        APILegality.MatchRequestedBuild=true;
+        APILegality.RequestedNatureMatchPolicy=RequestedNatureMatchPolicy.NativeOnly;
+        APILegality.ConstrainedIVStrategy=CorrelationConstrainedIVStrategy.PreferHighestLegalIVs;
+        Legalizer.EnableEasterEggs=false;
+        RecentTrainerCache.SetRecentTrainer(save);
+        EncounterEvent.RefreshMGDB();
+        bool Legal(PKM p)=>p.Species!=0&&!p.IsEgg&&p.GetType()==save.PKMType&&save.Personal.IsPresentInGame(p.Species,p.Form)&&p.ChecksumValid&&new LegalityAnalysis(p).Valid;
+        bool IdentityOK(PKM p)=>Own(p,save)&&p.Language==(int)LanguageID.ChineseS||new LegalityAnalysis(p).EncounterOriginal is MysteryGift;
+        var seed=new List<PKM>();
+        foreach(var manifest in Directory.GetFiles(source,"manifest.tsv",SearchOption.AllDirectories))
+        {
+            var root=Path.GetDirectoryName(manifest)!;var lines=File.ReadAllLines(manifest);var columns=lines[0].Split('\t');
+            foreach(var line in lines.Skip(1))
+            {
+                var row=line.Split('\t');string Get(string key)=>row[Array.IndexOf(columns,key)];
+                var group=Get("Collection");
+                if(group is not ("A-Normal" or "B-Shiny" or "C-Customer/01-Opening" or "D-Events"))continue;
+                var files=Directory.GetFiles(Path.Combine(root,group),Get("Key")+".*");
+                if(files.Length!=1)throw new IOException("Seed file missing or ambiguous");
+                var p=EntityFormat.GetFromBytes(File.ReadAllBytes(files[0]),save.Context);
+                if(p is not null&&Legal(p)&&IdentityOK(p))seed.Add(p);
+            }
+        }
+        if(seed.Count==0)throw new IOException("No valid seed pool");
+        var targets=new List<(ushort Species,string Key,bool Shiny,Nature? Nature,int Item,ushort Move)>();
+        void Add(ushort id,bool shiny=false,Nature? nature=null,int item=0,ushort move=0,string? tag=null)
+            =>targets.Add((id,$"{id:D4}"+(tag is null?"":"-"+tag),shiny,nature,item,move));
+        bool lg=save.Context==EntityContext.Gen7b;
+        if(lg)
+        {
+            Add(1);Add(7);Add(4,false,Nature.Adamant,0,10,"physical");Add(4,false,Nature.Modest,0,52,"special");
+            Add(130,true);Add(147);Add(144);Add(145);Add(146);Add(150);Add(151,true);Add(808);Add(809);
+        }
+        else
+        {
+            ushort[] starters=[1,4,7,152,155,158,252,255,258,387,390,393,495,498,501,650,653,656,722,725,728,810,813,816,906,909,912];
+            ushort[] pseudo=[147,246,371,374,443,633,704,782,885,996];
+            foreach(var id in starters.Concat(pseudo).Concat(Enumerable.Range(1,save.MaxSpeciesID).Select(i=>(ushort)i).Where(i=>SpeciesCategory.IsLegendary(i)||SpeciesCategory.IsSubLegendary(i)||SpeciesCategory.IsMythical(i))).Distinct().Where(i=>i<=save.MaxSpeciesID&&save.Personal.IsSpeciesInGame(i)).Order())
+                Add(id);
+            if(save.Context is EntityContext.Gen8 or EntityContext.Gen8b or EntityContext.Gen9)Add(448);
+            if(save.Context is EntityContext.Gen8 or EntityContext.Gen9)Add(865);
+            if(save.Context==EntityContext.Gen9){Add(935,item:2344,tag:"item2344");Add(935,item:1861,tag:"item1861");}
+        }
+        using var log=new StreamWriter(Path.Combine(output,"customer-audit.tsv"));
+        log.WriteLine("Key\tSpecies\tShiny\tRequiredNature\tRequiredItem\tRequiredMove\tStatus\tLevel\tIVTotal\tNature\tItem\tOrigin\tOT\tOTGender\tID32\tFixedGift\tAttempts\tReason");
+        int complete=0,review=0,missing=0,unsupported=0;
+        foreach(var t in targets.DistinctBy(t=>t.Key))
+        {
+            Nature desired=t.Nature??Nature.Serious;
+            if(t.Species>save.MaxSpeciesID||!save.Personal.IsSpeciesInGame(t.Species))
+            {
+                unsupported++;log.WriteLine($"{t.Key}\t{t.Species}\t{t.Shiny}\t{desired}\t{t.Item}\t{t.Move}\tUNSUPPORTED_SPECIES\t\t\t\t\t\t\t\t\t\t0\tNOT_PRESENT_IN_GAME");continue;
+            }
+            var probe=save.BlankPKM;probe.Species=t.Species;probe.Form=0;
+            desired=t.Nature??LivingDexRecommendedBuild.GetProfile(probe).Nature;
+            PKM? best=null;int attempts=0;
+            bool Matches(PKM p)=>Legal(p)&&IdentityOK(p)&&p.Species==t.Species&&p.IsShiny==t.Shiny&&p.Form==0;
+            bool MoveOK(PKM p)=>t.Move==0||p.Move1==t.Move||p.Move2==t.Move||p.Move3==t.Move||p.Move4==t.Move;
+            bool Required(PKM p)=>(t.Item==0||p.HeldItem==t.Item)&&MoveOK(p);
+            bool Full(PKM p)=>Required(p)&&p.Nature==desired&&IVTotal(p)==186;
+            (bool,bool,int,int,bool) Rank(PKM p)=>(Required(p),p.Nature==desired,IVTotal(p),-p.CurrentLevel,p.Version==save.Version);
+            void Offer(PKM p)
+            {
+                if(!Matches(p))return;
+                var q=p.Clone();
+                if(t.Item!=0)q.HeldItem=t.Item;
+                else if(new LegalityAnalysis(q).EncounterOriginal is not MysteryGift)q=CustomerItem(q,save);
+                if(t.Move!=0)q.SetMoves(new ushort[]{t.Move,0,0,0});
+                q.HealPP();q.ResetPartyStats();q.RefreshChecksum();
+                if(!Matches(q)||!Required(q))return;
+                var enc=new LegalityAnalysis(q).EncounterOriginal;
+                // Do not rewrite fixed distribution nature/IVs.
+                if(enc is not MysteryGift)
+                {
+                    var tuned=q.Clone();tuned.Nature=desired;tuned.IV_HP=tuned.IV_ATK=tuned.IV_DEF=tuned.IV_SPA=tuned.IV_SPD=tuned.IV_SPE=31;
+                    tuned.ResetPartyStats();tuned.RefreshChecksum();
+                    if(Matches(tuned)&&Required(tuned)&&Equals(enc,new LegalityAnalysis(tuned).EncounterOriginal))q=tuned;
+                    if(q is IDynamaxLevel||q is IGigantamax)
+                    {
+                        var trial=q.Clone();if(trial is IDynamaxLevel d)d.DynamaxLevel=10;if(trial is IGigantamax g)g.CanGigantamax=true;
+                        trial.RefreshChecksum();if(Matches(trial)&&Required(trial))q=trial;
+                        else if(q is IDynamaxLevel){trial=q.Clone();((IDynamaxLevel)trial).DynamaxLevel=10;trial.RefreshChecksum();if(Matches(trial)&&Required(trial))q=trial;}
+                    }
+                }
+                for(int lvl=Math.Max(1,(int)q.MetLevel);lvl<q.CurrentLevel;lvl++)
+                {
+                    var trial=q.Clone();trial.CurrentLevel=(byte)lvl;trial.ResetPartyStats();trial.RefreshChecksum();
+                    if(Matches(trial)&&Required(trial)&&Equals(enc,new LegalityAnalysis(trial).EncounterOriginal)){q=trial;break;}
+                    if(t.Move!=0||enc is MysteryGift)continue;
+                    trial.SetMoveset();trial.HealPP();trial.ResetPartyStats();trial.RefreshChecksum();
+                    if(Matches(trial)&&Required(trial)&&Equals(enc,new LegalityAnalysis(trial).EncounterOriginal)){q=trial;break;}
+                }
+                if(best is null||Rank(q).CompareTo(Rank(best))>0)best=q;
+            }
+            foreach(var p in seed.Where(p=>p.Species==t.Species&&p.IsShiny==t.Shiny&&p.Form==0).OrderBy(p=>p.CurrentLevel))Offer(p);
+            if(best is null||!Full(best))
+            {
+                var name=SpeciesName.GetSpeciesName(t.Species,(int)LanguageID.English);
+                // Bounded requests: a failed search is not evidence of impossibility.
+                foreach(var level in new[]{1,5,10,20,50,100}.Concat(best is null?Array.Empty<int>():new[]{(int)best.CurrentLevel}).Distinct().Order())
+                {
+                    if(best is not null&&Full(best))break;
+                    foreach(bool strict in new[]{true,false})
+                    {
+                        attempts++;
+                        try
+                        {
+                            string text=$"{name}\nLevel: {level}\n{desired} Nature"+(t.Shiny?"\nShiny: Yes":"")+(strict?"\nIVs: 31 HP / 31 Atk / 31 Def / 31 SpA / 31 SpD / 31 Spe":"")+(t.Move==10?"\n- Scratch":t.Move==52?"\n- Ember":"");
+                            var result=save.GetLegalFromSet(new RegenTemplate(new ShowdownSet(text),save.Generation));
+                            if(result.Status==LegalizationResult.Regenerated){var candidate=result.Created;candidate.RefreshChecksum();Offer(candidate);}
+                        }
+                        catch(Exception ex){Console.WriteLine($"{t.Key} level={level}: {ex.GetType().Name}");}
+                        if(best is not null&&Full(best))break;
+                    }
+                }
+            }
+            if(best is null)
+            {
+                missing++;log.WriteLine($"{t.Key}\t{t.Species}\t{t.Shiny}\t{desired}\t{t.Item}\t{t.Move}\tUNRESOLVED\t\t\t\t\t\t\t\t\t\t{attempts}\tBOUNDED_SEARCH_NO_VALID_MATCH");log.Flush();continue;
+            }
+            var pbest=best;bool gift=new LegalityAnalysis(pbest).EncounterOriginal is MysteryGift;
+            bool full=Full(pbest);if(full)complete++;else review++;
+            string status=full?"QUALITY_MATCH":"LEGAL_QUALITY_EXCEPTION";
+            var dir=Path.Combine(output,"01-Opening");Directory.CreateDirectory(dir);
+            var bytes=new byte[pbest.SIZE_PARTY];pbest.WriteDecryptedDataParty(bytes);
+            var read=EntityFormat.GetFromBytes(bytes.ToArray(),save.Context);
+            if(read is null||!Matches(read)||!Required(read)||!CindySwitchFingerprint.Same(pbest,read))throw new IOException("Customer candidate readback "+t.Key);
+            File.WriteAllBytes(Path.Combine(dir,t.Key+"."+pbest.GetType().Name.ToLowerInvariant()),bytes);
+            log.WriteLine($"{t.Key}\t{t.Species}\t{t.Shiny}\t{desired}\t{t.Item}\t{t.Move}\t{status}\t{pbest.CurrentLevel}\t{IVTotal(pbest)}\t{pbest.Nature}\t{pbest.HeldItem}\t{pbest.Version}\t{pbest.OriginalTrainerName}\t{pbest.OriginalTrainerGender}\t{pbest.ID32}\t{gift}\t{attempts}\t{(full?"":"NATURE_OR_IV_CONSTRAINT_REVIEW")}");
+            log.Flush();
+        }
+        string summary=$"Game={version} Targets={targets.DistinctBy(t=>t.Key).Count()} QualityMatch={complete} Review={review} Unresolved={missing} Unsupported={unsupported}";
+        File.WriteAllText(Path.Combine(output,"STATUS.txt"),summary+"\nIndividual candidates only; fixed gift OT preserved, bounded level search and no global impossibility proof. Real save packaging and bag separate.");
+        Console.WriteLine(summary);
+    }
+
     private static void WriteCustomer(SaveFile save,bool low,string root,Dictionary<(ushort,byte,uint),PKM> normal,Dictionary<(ushort,byte,uint),PKM> shiny,List<PKM> gifts,StreamWriter log,StreamWriter rejected)
     {
         const string roster="C-Customer/01-Opening";
