@@ -1,4 +1,4 @@
-name: Cindy V6.2 customer opening roster
+name: Cindy V6.3 customer opening roster deep source search
 on:
   push:
     branches: [ci/cindy-switch-merge-v5]
@@ -110,6 +110,62 @@ jobs:
           run-id: ${{ matrix.run }}
           github-token: ${{ github.token }}
           path: seed/paired
+      - uses: actions/download-artifact@v4
+        if: matrix.game != 'GP' && matrix.game != 'GE' && matrix.game != 'SW' && matrix.paired != 'Cindy-Switch-Wave2-SW-max-CANDIDATES'
+        with:
+          name: Cindy-Switch-Wave2-SW-max-CANDIDATES
+          run-id: 46800463350
+          github-token: ${{ github.token }}
+          path: seed/cross/SW
+      - uses: actions/download-artifact@v4
+        if: matrix.game != 'GP' && matrix.game != 'GE' && matrix.game != 'SH' && matrix.paired != 'Cindy-Switch-Wave2-SH-max-CANDIDATES'
+        with:
+          name: Cindy-Switch-Wave2-SH-max-CANDIDATES
+          run-id: 46800463350
+          github-token: ${{ github.token }}
+          path: seed/cross/SH
+      - uses: actions/download-artifact@v4
+        if: matrix.game != 'GP' && matrix.game != 'GE' && matrix.game != 'BD' && matrix.paired != 'Cindy-Switch-Wave2-BD-max-CANDIDATES'
+        with:
+          name: Cindy-Switch-Wave2-BD-max-CANDIDATES
+          run-id: 46800463350
+          github-token: ${{ github.token }}
+          path: seed/cross/BD
+      - uses: actions/download-artifact@v4
+        if: matrix.game != 'GP' && matrix.game != 'GE' && matrix.game != 'SP' && matrix.paired != 'Cindy-Switch-Wave2-SP-max-CANDIDATES'
+        with:
+          name: Cindy-Switch-Wave2-SP-max-CANDIDATES
+          run-id: 46800463350
+          github-token: ${{ github.token }}
+          path: seed/cross/SP
+      - uses: actions/download-artifact@v4
+        if: matrix.game != 'GP' && matrix.game != 'GE' && matrix.game != 'SL' && matrix.paired != 'Cindy-Switch-Wave2-SL-max-CANDIDATES'
+        with:
+          name: Cindy-Switch-Wave2-SL-max-CANDIDATES
+          run-id: 46800463350
+          github-token: ${{ github.token }}
+          path: seed/cross/SL
+      - uses: actions/download-artifact@v4
+        if: matrix.game != 'GP' && matrix.game != 'GE' && matrix.game != 'VL' && matrix.paired != 'Cindy-Switch-Wave2-VL-max-CANDIDATES'
+        with:
+          name: Cindy-Switch-Wave2-VL-max-CANDIDATES
+          run-id: 46800463350
+          github-token: ${{ github.token }}
+          path: seed/cross/VL
+      - uses: actions/download-artifact@v4
+        if: matrix.game != 'GP' && matrix.game != 'GE' && matrix.game != 'PLA' && matrix.paired != 'Cindy-Switch-V1-PLA-max-CANDIDATES'
+        with:
+          name: Cindy-Switch-V1-PLA-max-CANDIDATES
+          run-id: 46798669506
+          github-token: ${{ github.token }}
+          path: seed/cross/PLA
+      - uses: actions/download-artifact@v4
+        if: matrix.game != 'GP' && matrix.game != 'GE' && matrix.game != 'ZA' && matrix.paired != 'Cindy-ZA-V60-ZA-max-CANDIDATES'
+        with:
+          name: Cindy-ZA-V60-ZA-max-CANDIDATES
+          run-id: 46842385499
+          github-token: ${{ github.token }}
+          path: seed/cross/ZA
       - name: Generate customer-only opening roster
         env:
           CINDY_STRICT_NATIVE: '0'
@@ -120,7 +176,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Cindy-CustomerV62-${{ matrix.game }}
+          name: Cindy-CustomerV63-${{ matrix.game }}
           path: |
             output/
             generation.log
