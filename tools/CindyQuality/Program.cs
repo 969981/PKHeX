@@ -2,7 +2,10 @@ using PKHeX.Core;
 using System.Security.Cryptography;
 
 EncounterEvent.RefreshMGDB();
-if(args.Length==2 && args[0]=="inspect-save") InspectSave(args[1]);
+if(args.Length==4 && args[0]=="diagnose-import") DiagnoseImport(args[1],args[2],args[3]);
+else if(args.Length==3 && args[0]=="audit-customer-save") AuditCustomerSave(args[1],args[2]);
+else if(args.Length==3 && args[0]=="customer-bag-only") CustomerBagOnly(args[1],args[2]);
+else if(args.Length==2 && args[0]=="inspect-save") InspectSave(args[1]);
 else if(args.Length==4 && args[0]=="pack-native") Pack(args[1],args[2],args[3],false,native:true);
 else if(args.Length==4 && args[0]=="pack-customer-clean") Pack(args[1],args[2],args[3],false,clean:true,categoryClean:true,customer:true);
 else if(args.Length==4 && args[0]=="pack-customer") Pack(args[1],args[2],args[3],false,customer:true);
@@ -218,6 +221,65 @@ static PKM BallChoice(PKM p,byte original)
     return p;
 }
 static bool ExactBuild(PKM p,PKM q)=>p.IV_HP==q.IV_HP&&p.IV_ATK==q.IV_ATK&&p.IV_DEF==q.IV_DEF&&p.IV_SPA==q.IV_SPA&&p.IV_SPD==q.IV_SPD&&p.IV_SPE==q.IV_SPE&&p.Move1==q.Move1&&p.Move2==q.Move2&&p.Move3==q.Move3&&p.Move4==q.Move4&&p.EV_HP==q.EV_HP&&p.EV_ATK==q.EV_ATK&&p.EV_DEF==q.EV_DEF&&p.EV_SPA==q.EV_SPA&&p.EV_SPD==q.EV_SPD&&p.EV_SPE==q.EV_SPE&&p.HeldItem==q.HeldItem&&p.PID==q.PID&&p.EncryptionConstant==q.EncryptionConstant;
+
+static void AuditCustomerSave(string path,string output)
+{
+    var original=File.ReadAllBytes(path);var sav=SaveUtil.GetSaveFile(original.ToArray(),path)??throw new IOException("Unknown save");
+    if(!sav.ChecksumsValid||!sav.IsVersionValid())throw new IOException("Invalid save");
+    NewDir(output);
+    File.WriteAllText(Path.Combine(output,"trainer.json"),System.Text.Json.JsonSerializer.Serialize(new {Version=sav.Version.ToString(),sav.OT,sav.Gender,sav.DisplayTID,sav.ID32,sav.Language,Matches=sav.OT=="Cindy"&&sav.Gender==1&&sav.DisplayTID is 5 or 55555 or 555555,Hash=Convert.ToHexString(SHA256.HashData(original))}));
+    using var log=new StreamWriter(Path.Combine(output,"box-audit.tsv"));
+    log.WriteLine("Slot\tSpecies\tForm\tOrigin\tOT\tOTGender\tID32\tLevel\tShiny\tNature\tIVTotal\tItem\tDynamax\tGigantamax\tValid\tReport");
+    for(int i=0;i<sav.SlotCount;i++)
+    {
+        var p=sav.GetBoxSlotAtIndex(i);if(p.Species==0)continue;
+        var la=new LegalityAnalysis(p);
+        log.WriteLine($"{i}\t{p.Species}\t{p.Form}\t{p.Version}\t{Clean(p.OriginalTrainerName)}\t{p.OriginalTrainerGender}\t{p.ID32}\t{p.CurrentLevel}\t{p.IsShiny}\t{p.Nature}\t{Sum(p)}\t{p.HeldItem}\t{(p is IDynamaxLevel d?d.DynamaxLevel.ToString():"NA")}\t{(p is IGigantamax g?g.CanGigantamax.ToString():"NA")}\t{Valid(p)}\t{(la.Valid?"":Clean(la.Report()))}");
+    }
+}
+static void DiagnoseImport(string template,string collection,string output)
+{
+    var sav=SaveUtil.GetSaveFile(File.ReadAllBytes(template),template)??throw new IOException("Unknown save");
+    if(!sav.ChecksumsValid||!sav.IsVersionValid())throw new IOException("Invalid save");
+    NewDir(output);
+    using var log=new StreamWriter(Path.Combine(output,"import-audit.tsv"));
+    log.WriteLine("File\tMode\tOriginalValid\tWrittenValid\tIdentity\tExactBuild\tNature\tLevel\tBall\tShiny\tOriginalReport\tWrittenReport");
+    foreach(var file in Directory.GetFiles(collection,"*"+Extension(sav.BlankPKM)))
+    {
+        var p=Read(file,sav.Context)??throw new IOException("Unreadable "+file);
+        var orig=new LegalityAnalysis(p);
+        var copy=sav.Clone();
+        int slot=Enumerable.Range(0,copy.SlotCount).First(i=>!copy.IsBoxSlotOverwriteProtected(i));
+        var flags=EntityImportFlags.Adapt|EntityImportFlags.Condition|EntityImportFlags.Checksum;
+        copy.SetBoxSlotAtIndex(p.Clone(),slot,EntityImportSettings.FromFlags(flags));
+        var written=copy.GetBoxSlotAtIndex(slot);var la=new LegalityAnalysis(written);
+        log.WriteLine($"{Path.GetFileName(file)}\tSTANDARD\t{Valid(p)}\t{Valid(written)}\t{Identity(written,p)}\t{ExactBuild(written,p)}\t{written.Nature==p.Nature}\t{written.CurrentLevel==p.CurrentLevel}\t{written.Ball==p.Ball}\t{written.IsShiny==p.IsShiny}\t{Clean(orig.Report())}\t{Clean(la.Report())}");
+    }
+}
+static void CustomerBagOnly(string template,string output)
+{
+    NewDir(output);
+    var original=File.ReadAllBytes(template);
+    var sav=SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
+    if(!sav.ChecksumsValid||!sav.IsVersionValid())throw new IOException("Invalid save");
+    var copy=sav.Clone();
+    string[] Box(SaveFile s)=>Enumerable.Range(0,s.SlotCount).Select(i=>Digest(s.GetBoxSlotAtIndex(i))).ToArray();
+    string[] Party(SaveFile s)=>Enumerable.Range(0,s.PartyCount).Select(i=>Digest(s.GetPartySlotAtIndex(i))).ToArray();
+    var box=Box(sav);var party=Party(sav);
+    var expected=FillBag(copy,Path.Combine(output,"inventory.tsv"));
+    var bytes=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(bytes.ToArray())??throw new IOException("Readback failed");
+    if(!read.ChecksumsValid||!read.IsVersionValid()||read.Version!=sav.Version||read.OT!=sav.OT||read.ID32!=sav.ID32||read.Gender!=sav.Gender||read.Language!=sav.Language||!Box(read).SequenceEqual(box)||!Party(read).SequenceEqual(party))throw new IOException("Bag-only operation changed carrier/box/party");
+    foreach(var pair in expected)
+        if(read.Inventory.Pouches.SelectMany(p=>p.Items).Where(i=>i.Index==pair.Key).Sum(i=>i.Count)!=pair.Value)throw new IOException("Bag readback "+pair.Key);
+    var before=sav.Inventory.Pouches.SelectMany(p=>p.Items.Where(i=>i.Index!=0&&i.Count>0&&!expected.ContainsKey(i.Index)).Select(i=>(p.Type,i.Index,i.Count))).OrderBy(x=>x.Type).ThenBy(x=>x.Index).ThenBy(x=>x.Count);
+    var after=read.Inventory.Pouches.SelectMany(p=>p.Items.Where(i=>i.Index!=0&&i.Count>0&&!expected.ContainsKey(i.Index)).Select(i=>(p.Type,i.Index,i.Count))).OrderBy(x=>x.Type).ThenBy(x=>x.Index).ThenBy(x=>x.Count);
+    if(!before.SequenceEqual(after))throw new IOException("Unrequested inventory changed");
+    if(!File.ReadAllBytes(template).SequenceEqual(original))throw new IOException("Original modified");
+    var name=read.Context switch{EntityContext.Gen7b=>"savedata.bin",EntityContext.Gen8b=>"SaveData.bin",_=>"main"};
+    File.WriteAllBytes(Path.Combine(output,name),bytes);
+    File.WriteAllText(Path.Combine(output,"STATUS.txt"),$"BAG_READBACK_VALID; SupportedItems={expected.Count}; OriginalSHA256={Convert.ToHexString(SHA256.HashData(original))}; OutputSHA256={Convert.ToHexString(SHA256.HashData(bytes))}; BoxesAndPartyUnchanged=True");
+}
+
 static void InspectSave(string path)
 {
     var bytes=File.ReadAllBytes(path);var sav=SaveUtil.GetSaveFile(bytes.ToArray(),path)??throw new IOException("Unknown save");
@@ -305,7 +367,7 @@ static Dictionary<ushort,int> FillBag(SaveFile save,string path)
     var requests=new List<(ushort,int)>{(1,50),(50,100)};
     if(save.Context is EntityContext.Gen8 or EntityContext.Gen8a or EntityContext.Gen9a)requests.Add((1128,300));
     if(save.Context==EntityContext.Gen7b)requests.AddRange(Enumerable.Range(960,6).Select(i=>((ushort)i,100)));
-    ushort[] valuables=save.Context==EntityContext.Gen7b?[92,91]:save.Context==EntityContext.Gen8a?[1649,92,91]:[581,583,582,92,91];
+    ushort[] valuables=save.Context==EntityContext.Gen7b?[92,91]:save.Context==EntityContext.Gen8a?[92,1649,91]:[581,583,582,92,91];
     foreach(var item in valuables)
     {
         var pouch=bag.Pouches.FirstOrDefault(p=>p.CanContain(item)&&bag.IsLegal(p.Type,item,1));
