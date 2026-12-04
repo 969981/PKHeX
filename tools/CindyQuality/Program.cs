@@ -271,8 +271,8 @@ static void CustomerBagOnly(string template,string output)
     if(!read.ChecksumsValid||!read.IsVersionValid()||read.Version!=sav.Version||read.OT!=sav.OT||read.ID32!=sav.ID32||read.Gender!=sav.Gender||read.Language!=sav.Language||!Box(read).SequenceEqual(box)||!Party(read).SequenceEqual(party))throw new IOException("Bag-only operation changed carrier/box/party");
     foreach(var pair in expected)
         if(read.Inventory.Pouches.SelectMany(p=>p.Items).Where(i=>i.Index==pair.Key).Sum(i=>i.Count)!=pair.Value)throw new IOException("Bag readback "+pair.Key);
-    var before=sav.Inventory.Pouches.SelectMany(p=>p.Items.Where(i=>i.Index!=0&&i.Count>0&&!expected.ContainsKey(i.Index)).Select(i=>(p.Type,i.Index,i.Count))).OrderBy(x=>x.Type).ThenBy(x=>x.Index).ThenBy(x=>x.Count);
-    var after=read.Inventory.Pouches.SelectMany(p=>p.Items.Where(i=>i.Index!=0&&i.Count>0&&!expected.ContainsKey(i.Index)).Select(i=>(p.Type,i.Index,i.Count))).OrderBy(x=>x.Type).ThenBy(x=>x.Index).ThenBy(x=>x.Count);
+    var before=sav.Inventory.Pouches.SelectMany(p=>p.Items.Where(i=>i.Index!=0&&i.Count>0&&!expected.ContainsKey((ushort)i.Index)).Select(i=>(p.Type,i.Index,i.Count))).OrderBy(x=>x.Type).ThenBy(x=>x.Index).ThenBy(x=>x.Count);
+    var after=read.Inventory.Pouches.SelectMany(p=>p.Items.Where(i=>i.Index!=0&&i.Count>0&&!expected.ContainsKey((ushort)i.Index)).Select(i=>(p.Type,i.Index,i.Count))).OrderBy(x=>x.Type).ThenBy(x=>x.Index).ThenBy(x=>x.Count);
     if(!before.SequenceEqual(after))throw new IOException("Unrequested inventory changed");
     if(!File.ReadAllBytes(template).SequenceEqual(original))throw new IOException("Original modified");
     var name=read.Context switch{EntityContext.Gen7b=>"savedata.bin",EntityContext.Gen8b=>"SaveData.bin",_=>"main"};
