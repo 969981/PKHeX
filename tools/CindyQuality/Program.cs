@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 EncounterEvent.RefreshMGDB();
 if(args.Length==4 && args[0]=="diagnose-import") DiagnoseImport(args[1],args[2],args[3]);
 else if(args.Length==3 && args[0]=="audit-customer-save") AuditCustomerSave(args[1],args[2]);
+else if(args.Length==3 && args[0]=="customer-bag-exact") CustomerBagOnly(args[1],args[2],true);
 else if(args.Length==3 && args[0]=="customer-bag-only") CustomerBagOnly(args[1],args[2]);
 else if(args.Length==2 && args[0]=="inspect-save") InspectSave(args[1]);
 else if(args.Length==4 && args[0]=="pack-native") Pack(args[1],args[2],args[3],false,native:true);
@@ -257,7 +258,7 @@ static void DiagnoseImport(string template,string collection,string output)
         log.WriteLine($"{Path.GetFileName(file)}\tSTANDARD\t{Valid(p)}\t{Valid(written)}\t{Identity(written,p)}\t{ExactBuild(written,p)}\t{written.Nature==p.Nature}\t{written.CurrentLevel==p.CurrentLevel}\t{written.Ball==p.Ball}\t{written.IsShiny==p.IsShiny}\t{Clean(orig.Report())}\t{Clean(la.Report())}");
     }
 }
-static void CustomerBagOnly(string template,string output)
+static void CustomerBagOnly(string template,string output,bool exact=false)
 {
     NewDir(output);
     var original=File.ReadAllBytes(template);
@@ -267,7 +268,7 @@ static void CustomerBagOnly(string template,string output)
     string[] Box(SaveFile s)=>Enumerable.Range(0,s.SlotCount).Select(i=>Digest(s.GetBoxSlotAtIndex(i))).ToArray();
     string[] Party(SaveFile s)=>Enumerable.Range(0,s.PartyCount).Select(i=>Digest(s.GetPartySlotAtIndex(i))).ToArray();
     var box=Box(sav);var party=Party(sav);
-    var expected=FillBag(copy,Path.Combine(output,"inventory.tsv"));
+    var expected=exact?FillBagExact(copy,Path.Combine(output,"inventory.tsv")):FillBag(copy,Path.Combine(output,"inventory.tsv"));
     var bytes=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(bytes.ToArray())??throw new IOException("Readback failed");
     if(!read.ChecksumsValid||!read.IsVersionValid()||read.Version!=sav.Version||read.OT!=sav.OT||read.ID32!=sav.ID32||read.Gender!=sav.Gender||read.Language!=sav.Language||!Box(read).SequenceEqual(box)||!Party(read).SequenceEqual(party))throw new IOException("Bag-only operation changed carrier/box/party");
     foreach(var pair in expected)
@@ -388,6 +389,48 @@ static SaveFile Pack(string template,string collection,string output,bool bag,in
     File.WriteAllText(Path.Combine(output,"STATUS.txt"),syntheticCarrier is null?"Candidate saves only. Original input unchanged. Bag targets are verified only where supported. Collection completeness is a separate gate.":"IN_MEMORY_SMOKE_ONLY: no export or retail save readback. No deliverable save generated.");
     return last??throw new IOException("No packed part");
 }
+
+static Dictionary<ushort,int> FillBagExact(SaveFile save,string path)
+{
+    var bag=save.Inventory;
+    var expected=new Dictionary<ushort,int>();
+    using var log=new StreamWriter(path);
+    log.WriteLine("ItemID\tRequested\tBefore\tFinal\tPouch\tStatus");
+    var requests=new List<(ushort,int)>{(1,50),(50,100)};
+    if(save.Context is EntityContext.Gen8 or EntityContext.Gen8a or EntityContext.Gen9a)requests.Add((1128,300));
+    if(save.Context==EntityContext.Gen7b)requests.AddRange(Enumerable.Range(960,6).Select(i=>((ushort)i,100)));
+    ushort[] valuables=save.Context==EntityContext.Gen7b?[92,91]:save.Context==EntityContext.Gen8a?[583,92,91]:[581,583,582,92,91];
+    foreach(var item in valuables)
+    {
+        var pouch=bag.Pouches.FirstOrDefault(p=>p.CanContain(item)&&bag.IsLegal(p.Type,item,1));
+        if(pouch is null)continue;
+        requests.Add((item,save.Context==EntityContext.Gen7b?200:bag.GetMaxCount(pouch.Type,item)));break;
+    }
+    foreach(var (item,requested) in requests)
+    {
+        var all=bag.Pouches.SelectMany(p=>p.Items.Where(i=>i.Index==item&&i.Count>0).Select(i=>(Pouch:p,Item:i))).ToArray();
+        int before=all.Sum(x=>x.Item.Count);
+        var eligible=bag.Pouches.Where(p=>p.CanContain(item)&&bag.IsLegal(p.Type,item,1)&&bag.Clamp(p.Type,item,requested)==requested).ToArray();
+        if(eligible.Length==0){log.WriteLine($"{item}\t{requested}\t{before}\t{before}\tNA\tUNSUPPORTED_OR_CAPACITY_LIMIT");continue;}
+        // Prefer existing valid slots; if none, use a free slot, including PLA storage.
+        var chosen=eligible.FirstOrDefault(p=>all.Any(x=>ReferenceEquals(x.Pouch,p)))??eligible.FirstOrDefault(p=>p.FindIndexFirstEmptySlot()>=0);
+        if(chosen is null){log.WriteLine($"{item}\t{requested}\t{before}\t{before}\tNA\tPOUCH_FULL");continue;}
+        var existing=all.FirstOrDefault(x=>ReferenceEquals(x.Pouch,chosen)).Item;
+        if(existing is not null)
+            existing.Count=requested;
+        else if(chosen.GiveItem(bag,item,requested)<0)
+            throw new IOException("Exact item insert failed "+item);
+        foreach(var x in all)
+            if(!ReferenceEquals(x.Item,existing))x.Item.Clear();
+        // Aggregate only the requested item across every pouch, not only the selected one.
+        int final=bag.Pouches.SelectMany(p=>p.Items).Where(i=>i.Index==item).Sum(i=>i.Count);
+        if(final!=requested)throw new IOException($"Exact item total mismatch {item}: {final}/{requested}");
+        expected[item]=final;
+        log.WriteLine($"{item}\t{requested}\t{before}\t{final}\t{chosen.Type}\tEXACT_CANDIDATE");
+    }
+    bag.CopyTo(save);return expected;
+}
+
 static Dictionary<ushort,int> FillBag(SaveFile save,string path)
 {
     var bag=save.Inventory;var verified=new Dictionary<ushort,int>();
