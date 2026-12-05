@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 EncounterEvent.RefreshMGDB();
 if(args.Length==4 && args[0]=="diagnose-import") DiagnoseImport(args[1],args[2],args[3]);
 else if(args.Length==3 && args[0]=="audit-customer-save") AuditCustomerSave(args[1],args[2]);
+else if(args.Length==3 && args[0]=="customer-item-audit") CustomerItemAudit(args[1],args[2]);
 else if(args.Length==3 && args[0]=="audit-dynamax") AuditDynamax(args[1],args[2]);
 else if(args.Length==3 && args[0]=="customer-bag-exact") CustomerBagOnly(args[1],args[2],true);
 else if(args.Length==3 && args[0]=="customer-bag-only") CustomerBagOnly(args[1],args[2]);
@@ -230,7 +231,7 @@ static void AuditCustomerSave(string path,string output)
     var original=File.ReadAllBytes(path);var sav=SaveUtil.GetSaveFile(original.ToArray(),path)??throw new IOException("Unknown save");
     if(!sav.ChecksumsValid||!sav.IsVersionValid())throw new IOException("Invalid save");
     NewDir(output);
-    File.WriteAllText(Path.Combine(output,"trainer.json"),System.Text.Json.JsonSerializer.Serialize(new {Version=sav.Version.ToString(),sav.OT,sav.Gender,sav.DisplayTID,sav.ID32,sav.Language,Matches=sav.OT=="Cindy"&&sav.Gender==1&&sav.DisplayTID is 5 or 55555 or 555555,Hash=Convert.ToHexString(SHA256.HashData(original))}));
+    File.WriteAllText(Path.Combine(output,"trainer.json"),System.Text.Json.JsonSerializer.Serialize(new {Version=sav.Version.ToString(),sav.OT,sav.Gender,sav.DisplayTID,sav.ID32,sav.Language,Matches=sav.OT=="Cindy"&&sav.Gender==1&&sav.DisplayTID is 55555 or 555555,Hash=Convert.ToHexString(SHA256.HashData(original))}));
     using var log=new StreamWriter(Path.Combine(output,"box-audit.tsv"));
     log.WriteLine("Slot\tSpecies\tForm\tOrigin\tOT\tOTGender\tID32\tLevel\tShiny\tNature\tIVTotal\tItem\tDynamax\tGigantamax\tValid\tReport");
     for(int i=0;i<sav.SlotCount;i++)
@@ -391,6 +392,69 @@ static SaveFile Pack(string template,string collection,string output,bool bag,in
     return last??throw new IOException("No packed part");
 }
 
+
+
+static void CustomerItemAudit(string template,string output)
+{
+    NewDir(output);
+    var original=File.ReadAllBytes(template);
+    var sav=SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
+    if(!sav.ChecksumsValid||!sav.IsVersionValid())throw new IOException("Invalid save");
+    // Candidate items are intentionally explicit. No automatic form, unique-item, or tracker changes.
+    static int[] Options(EntityContext ctx,ushort species)=> (ctx,species) switch
+    {
+        (EntityContext.Gen8 or EntityContext.Gen8b,487)=>[112],
+        (EntityContext.Gen8 or EntityContext.Gen8b or EntityContext.Gen9,380 or 381)=>[225],
+        (EntityContext.Gen8 or EntityContext.Gen8b,483)=>[135],
+        (EntityContext.Gen8 or EntityContext.Gen8b,484)=>[136],
+        (EntityContext.Gen9,483)=>[135,1777],
+        (EntityContext.Gen9,484)=>[136,1778],
+        (EntityContext.Gen9,487)=>[112,1779],
+        (EntityContext.Gen8 or EntityContext.Gen9,888)=>[1103],
+        (EntityContext.Gen8 or EntityContext.Gen9,889)=>[1104],
+        (EntityContext.Gen8 or EntityContext.Gen9 or EntityContext.Gen9a,649)=>[116,117,118,119],
+        (EntityContext.Gen8,773)=>[904,905,906,907,908,909,910,911,912,913,914,915,916,917,918,919,920],
+        (EntityContext.Gen8b or EntityContext.Gen9,493)=>[298,311],
+        (EntityContext.Gen9a,150)=>[662,663],
+        (EntityContext.Gen9a,380)=>[684],
+        (EntityContext.Gen9a,381)=>[685],
+        (EntityContext.Gen9a,382)=>[535],
+        (EntityContext.Gen9a,383)=>[534],
+        (EntityContext.Gen9a,485)=>[2567],
+        (EntityContext.Gen9a,491)=>[2568],
+        (EntityContext.Gen9a,719)=>[764],
+        (EntityContext.Gen9a,718)=>[2584],
+        (EntityContext.Gen9a,807)=>[2586],
+        (EntityContext.Gen9a,801)=>[2646],
+        _=>[],
+    };
+    using var log=new StreamWriter(Path.Combine(output,"held-item-audit.tsv"));
+    log.WriteLine("Slot\tSpecies\tForm\tOriginalItem\tCandidateItem\tOriginalValid\tCandidateValid\tSameEncounter\tSameForm\tProtected\tStatus\tReport");
+    int tested=0,accepted=0;
+    for(int i=0;i<sav.SlotCount;i++)
+    {
+        var p=sav.GetBoxSlotAtIndex(i);
+        if(p.Species==0)continue;
+        var options=Options(sav.Context,p.Species);
+        if(options.Length==0)continue;
+        var before=new LegalityAnalysis(p);
+        foreach(int item in options)
+        {
+            tested++;
+            var q=p.Clone();q.HeldItem=item;q.RefreshChecksum();
+            var la=new LegalityAnalysis(q);
+            bool same=Equals(before.EncounterOriginal,la.EncounterOriginal);
+            bool sameForm=q.Form==p.Form;
+            bool protect=sav.IsBoxSlotOverwriteProtected(i);
+            bool ok=Valid(p)&&Valid(q)&&same&&sameForm&&!protect;
+            if(ok)accepted++;
+            string status=!ok?"REJECTED":p.HeldItem==item?"ALREADY_PRESENT":sav.Context==EntityContext.Gen9a&&ItemStorage9ZA.IsUniqueHeldItem((ushort)item)?"UNIQUE_ITEM_REVIEW":p.HeldItem!=0?"EXISTING_ITEM_REVIEW":"LEGAL_CANDIDATE";
+            log.WriteLine($"{i}\t{p.Species}\t{p.Form}\t{p.HeldItem}\t{item}\t{Valid(p)}\t{Valid(q)}\t{same}\t{sameForm}\t{protect}\t{status}\t{(la.Valid?"":Clean(la.Report()))}");
+        }
+    }
+    if(!original.SequenceEqual(File.ReadAllBytes(template)))throw new IOException("Input changed");
+    File.WriteAllText(Path.Combine(output,"STATUS.txt"),$"AUDIT_ONLY; Tested={tested}; LegalSameForm={accepted}; OriginalSHA256={Convert.ToHexString(SHA256.HashData(original))}");
+}
 
 static void AuditDynamax(string template,string output)
 {
