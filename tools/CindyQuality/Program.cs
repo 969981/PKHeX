@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 EncounterEvent.RefreshMGDB();
 if(args.Length==4 && args[0]=="diagnose-import") DiagnoseImport(args[1],args[2],args[3]);
 else if(args.Length==3 && args[0]=="audit-customer-save") AuditCustomerSave(args[1],args[2]);
+else if(args.Length==3 && args[0]=="audit-dynamax") AuditDynamax(args[1],args[2]);
 else if(args.Length==3 && args[0]=="customer-bag-exact") CustomerBagOnly(args[1],args[2],true);
 else if(args.Length==3 && args[0]=="customer-bag-only") CustomerBagOnly(args[1],args[2]);
 else if(args.Length==2 && args[0]=="inspect-save") InspectSave(args[1]);
@@ -390,6 +391,34 @@ static SaveFile Pack(string template,string collection,string output,bool bag,in
     return last??throw new IOException("No packed part");
 }
 
+
+static void AuditDynamax(string template,string output)
+{
+    NewDir(output);
+    var original=File.ReadAllBytes(template);
+    var sav=SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
+    if(!sav.ChecksumsValid||!sav.IsVersionValid()||sav.Context!=EntityContext.Gen8)throw new IOException("Expected valid SWSH save");
+    using var log=new StreamWriter(Path.Combine(output,"dynamax-audit.tsv"));
+    log.WriteLine("Slot\tSpecies\tForm\tOrigin\tCurrentLevel\tDynamax\tGmax\tBaselineValid\tMaxDynamaxLegal\tGmaxLegal\tDynamaxReport\tGmaxReport");
+    int total=0,valid=0,max=0,maxEligible=0,gmax=0,gmaxEligible=0;
+    for(int i=0;i<sav.SlotCount;i++)
+    {
+        if(sav.GetBoxSlotAtIndex(i) is not PK8 p||p.Species==0)continue;
+        total++;
+        bool baseline=Valid(p);
+        if(baseline)valid++;
+        var d=(PK8)p.Clone();d.DynamaxLevel=10;d.RefreshChecksum();
+        var g=(PK8)p.Clone();g.CanGigantamax=true;g.RefreshChecksum();
+        var dla=new LegalityAnalysis(d);var gla=new LegalityAnalysis(g);
+        bool dOK=baseline&&dla.Valid,gOK=baseline&&gla.Valid;
+        if(dOK){maxEligible++;if(p.DynamaxLevel==10)max++;}
+        if(gOK){gmaxEligible++;if(p.CanGigantamax)gmax++;}
+        log.WriteLine($"{i}\t{p.Species}\t{p.Form}\t{p.Version}\t{p.CurrentLevel}\t{p.DynamaxLevel}\t{p.CanGigantamax}\t{baseline}\t{dOK}\t{gOK}\t{(dOK?"":Clean(dla.Report()))}\t{(gOK?"":Clean(gla.Report()))}");
+    }
+    if(!original.SequenceEqual(File.ReadAllBytes(template)))throw new IOException("Input changed");
+    File.WriteAllText(Path.Combine(output,"STATUS.txt"),$"Total={total}; Valid={valid}; MaxDynamax={max}/{maxEligible}; Gmax={gmax}/{gmaxEligible}; AUDIT_ONLY; OriginalSHA256={Convert.ToHexString(SHA256.HashData(original))}");
+}
+
 static Dictionary<ushort,int> FillBagExact(SaveFile save,string path)
 {
     var bag=save.Inventory;
@@ -413,11 +442,16 @@ static Dictionary<ushort,int> FillBagExact(SaveFile save,string path)
         var eligible=bag.Pouches.Where(p=>p.CanContain(item)&&bag.IsLegal(p.Type,item,1)&&bag.Clamp(p.Type,item,requested)==requested).ToArray();
         if(eligible.Length==0){log.WriteLine($"{item}\t{requested}\t{before}\t{before}\tNA\tUNSUPPORTED_OR_CAPACITY_LIMIT");continue;}
         // Prefer existing valid slots; if none, use a free slot, including PLA storage.
-        var chosen=eligible.FirstOrDefault(p=>all.Any(x=>ReferenceEquals(x.Pouch,p)))??eligible.FirstOrDefault(p=>p.FindIndexFirstEmptySlot()>=0);
+        var chosen=eligible.FirstOrDefault(p=>all.Any(x=>ReferenceEquals(x.Pouch,p)))??eligible.FirstOrDefault(p=>p.Items.Any(i=>i.Index==item))??eligible.FirstOrDefault(p=>p.FindIndexFirstEmptySlot()>=0);
         if(chosen is null){log.WriteLine($"{item}\t{requested}\t{before}\t{before}\tNA\tPOUCH_FULL");continue;}
-        var existing=all.FirstOrDefault(x=>ReferenceEquals(x.Pouch,chosen)).Item;
+        var existing=chosen.Items.FirstOrDefault(i=>i.Index==item&&i.Count>0)??chosen.Items.FirstOrDefault(i=>i.Index==item);
+        // Indexed pouches such as ZA reserve every legal ID even when count is zero.
+        // A reserved ID does not require a free Index==0 slot.
         if(existing is not null)
+        {
+            if(existing.Count==0)existing.SetNewDetails(requested);
             existing.Count=requested;
+        }
         else if(chosen.GiveItem(bag,item,requested)<0)
             throw new IOException("Exact item insert failed "+item);
         foreach(var x in all)
