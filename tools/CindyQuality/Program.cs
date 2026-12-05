@@ -5,6 +5,7 @@ EncounterEvent.RefreshMGDB();
 if(args.Length==4 && args[0]=="diagnose-import") DiagnoseImport(args[1],args[2],args[3]);
 else if(args.Length==3 && args[0]=="audit-customer-save") AuditCustomerSave(args[1],args[2]);
 else if(args.Length==3 && args[0]=="customer-item-apply") CustomerItemApply(args[1],args[2]);
+else if(args.Length==3 && args[0]=="customer-iv-audit") CustomerIVAudit(args[1],args[2]);
 else if(args.Length==3 && args[0]=="customer-item-audit") CustomerItemAudit(args[1],args[2]);
 else if(args.Length==3 && args[0]=="audit-dynamax") AuditDynamax(args[1],args[2]);
 else if(args.Length==3 && args[0]=="customer-bag-exact") CustomerBagOnly(args[1],args[2],true);
@@ -493,6 +494,35 @@ static void CustomerItemApply(string template,string output)
     var name=read.Context switch{EntityContext.Gen7b=>"savedata.bin",EntityContext.Gen8b=>"SaveData.bin",_=>"main"};
     if(changed.Count!=0)File.WriteAllBytes(Path.Combine(output,name),bytes);
     File.WriteAllText(Path.Combine(output,"STATUS.txt"),$"READBACK_VALID; Changed={changed.Count}; UniqueHeldFlags={flags.Count}; InputSHA256={Convert.ToHexString(SHA256.HashData(original))}; OutputSHA256={Convert.ToHexString(SHA256.HashData(changed.Count==0?original:bytes))}");
+}
+
+
+static void CustomerIVAudit(string template,string output)
+{
+    NewDir(output);
+    var original=File.ReadAllBytes(template);
+    var sav=SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
+    if(!sav.ChecksumsValid||!sav.IsVersionValid()||sav.OT!="Cindy"||sav.Gender!=1||sav.DisplayTID is not (55555 or 555555))throw new IOException("Expected valid Cindy carrier");
+    using var log=new StreamWriter(Path.Combine(output,"iv-constraint-audit.tsv"));
+    log.WriteLine("Slot\tSpecies\tForm\tOrigin\tLevel\tMetLevel\tIVTotal\tIVs\tEncounterType\tEncounterName\tFixedIVSet\tSixIVSameEncounter\tReport");
+    int count=0,pass=0;
+    for(int i=0;i<sav.SlotCount;i++)
+    {
+        var p=sav.GetBoxSlotAtIndex(i);
+        if(p.Species==0||Sum(p)==186||!Valid(p))continue;
+        var la=new LegalityAnalysis(p);var enc=la.EncounterOriginal;
+        var q=p.Clone();
+        q.IV_HP=q.IV_ATK=q.IV_DEF=q.IV_SPA=q.IV_SPD=q.IV_SPE=31;
+        q.ResetPartyStats();q.RefreshChecksum();
+        var trial=new LegalityAnalysis(q);
+        bool ok=Valid(q)&&Equals(enc,trial.EncounterOriginal);
+        count++;if(ok)pass++;
+        string ivs=string.Join(",",new[]{p.IV_HP,p.IV_ATK,p.IV_DEF,p.IV_SPA,p.IV_SPD,p.IV_SPE});
+        string fixedIV=enc is IFixedIVSet fix&&fix.IVs.IsSpecified?"SPECIFIED":"NOT_SPECIFIED_OR_NOT_EXPOSED";
+        log.WriteLine($"{i}\t{p.Species}\t{p.Form}\t{p.Version}\t{p.CurrentLevel}\t{p.MetLevel}\t{Sum(p)}\t{ivs}\t{enc.GetType().Name}\t{Clean(enc.ToString()??"")}\t{fixedIV}\t{ok}\t{(ok?"":Clean(trial.Report()))}");
+    }
+    if(!original.SequenceEqual(File.ReadAllBytes(template)))throw new IOException("Input changed");
+    File.WriteAllText(Path.Combine(output,"STATUS.txt"),$"AUDIT_ONLY; ValidNon6V={count}; SameEncounterTrialPassed={pass}; OriginalSHA256={Convert.ToHexString(SHA256.HashData(original))}");
 }
 
 static void CustomerItemAudit(string template,string output)
