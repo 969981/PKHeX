@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 EncounterEvent.RefreshMGDB();
 if(args.Length==4 && args[0]=="diagnose-import") DiagnoseImport(args[1],args[2],args[3]);
 else if(args.Length==3 && args[0]=="audit-customer-save") AuditCustomerSave(args[1],args[2]);
+else if(args.Length==3 && args[0]=="customer-item-apply") CustomerItemApply(args[1],args[2]);
 else if(args.Length==3 && args[0]=="customer-item-audit") CustomerItemAudit(args[1],args[2]);
 else if(args.Length==3 && args[0]=="audit-dynamax") AuditDynamax(args[1],args[2]);
 else if(args.Length==3 && args[0]=="customer-bag-exact") CustomerBagOnly(args[1],args[2],true);
@@ -393,6 +394,101 @@ static SaveFile Pack(string template,string collection,string output,bool bag,in
 }
 
 
+
+
+static void CustomerItemApply(string template,string output)
+{
+    NewDir(output);
+    var original=File.ReadAllBytes(template);
+    var sav=SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
+    if(!sav.ChecksumsValid||!sav.IsVersionValid()||sav.OT!="Cindy"||sav.Gender!=1||sav.DisplayTID is not (55555 or 555555))throw new IOException("Expected valid Cindy carrier");
+    var copy=sav.Clone();
+    string[] Box(SaveFile s)=>Enumerable.Range(0,s.SlotCount).Select(i=>Digest(s.GetBoxSlotAtIndex(i))).ToArray();
+    string[] Party(SaveFile s)=>Enumerable.Range(0,s.PartyCount).Select(i=>Digest(s.GetPartySlotAtIndex(i))).ToArray();
+    var box=Box(sav);var party=Party(sav);var changed=new Dictionary<int,PKM>();
+    var flags=new HashSet<ushort>();
+    using var log=new StreamWriter(Path.Combine(output,"item-apply.tsv"));
+    log.WriteLine("Slot\tSpecies\tOldForm\tNewForm\tOldItem\tNewItem\tStatus\tReason");
+    void Log(int slot,PKM p,PKM q,string state,string reason)=>log.WriteLine($"{slot}\t{p.Species}\t{p.Form}\t{q.Form}\t{p.HeldItem}\t{q.HeldItem}\t{state}\t{Clean(reason)}");
+    for(int i=0;i<copy.SlotCount;i++)
+    {
+        var p=copy.GetBoxSlotAtIndex(i);if(p.Species==0)continue;
+        var q=p.Clone();
+        int item=copy.Context switch
+        {
+            EntityContext.Gen8 or EntityContext.Gen8b when p.Species==487&&p.Form==0=>112,
+            EntityContext.Gen9a=>p.Species switch
+            {
+                150=>663, // Y: special attacker
+                380=>684,381=>685,485=>2567,491=>2568,719=>764,718=>2584,807=>2586,801=>2646,
+                _=>0,
+            },
+            _=>0,
+        };
+        if(item==0)continue;
+        if(p.HeldItem!=0||copy.IsBoxSlotOverwriteProtected(i)||!Valid(p)){Log(i,p,q,"SKIPPED","Existing item, protected slot, or invalid baseline");continue;}
+        q.HeldItem=item;
+        if(p.Species==487&&copy.Context is EntityContext.Gen8 or EntityContext.Gen8b)q.Form=1;
+        q.ResetPartyStats();q.RefreshChecksum();
+        var la=new LegalityAnalysis(q);
+        if(!Valid(q)||!Equals(new LegalityAnalysis(p).EncounterOriginal,la.EncounterOriginal))
+        {Log(i,p,q,"REJECTED",la.Report());continue;}
+        InventoryItem9a? unique=null;
+        if(copy is SAV9ZA za)
+        {
+            // Only move an already acquired, unassigned single-copy stone. Do not grant quest items or modify unlock flags.
+            unique=za.Items.GetItem((ushort)item);
+            bool inUse=Enumerable.Range(0,copy.SlotCount).Any(j=>copy.GetBoxSlotAtIndex(j).HeldItem==item)
+                ||Enumerable.Range(0,copy.PartyCount).Any(j=>copy.GetPartySlotAtIndex(j).HeldItem==item);
+            if(unique.Count!=1||unique.IsHeld||inUse||!unique.IsValidPouch)
+            {Log(i,p,q,"UNIQUE_ITEM_REVIEW",$"Count={unique.Count}; Held={unique.IsHeld}; InUse={inUse}; Pouch={unique.Pouch}");continue;}
+        }
+        // Validate on a clone before touching the working save.
+        var scratch=copy.Clone();scratch.SetBoxSlotAtIndex(q.Clone(),i,EntityImportSettings.Verbatim);
+        var w=scratch.GetBoxSlotAtIndex(i);
+        if(!Valid(w)||!Identity(w,q)||!ExactBuild(w,q)||w.Nature!=q.Nature||w.Form!=q.Form||w.CurrentLevel!=p.CurrentLevel||w.Ball!=p.Ball||w.IsShiny!=p.IsShiny)
+        {Log(i,p,q,"REJECTED","Slot write validation failed");continue;}
+        copy.SetBoxSlotAtIndex(q.Clone(),i,EntityImportSettings.Verbatim);
+        changed[i]=copy.GetBoxSlotAtIndex(i);
+        if(unique is not null&&copy is SAV9ZA z)
+        {
+            unique.IsHeld=true;
+            unique.Write(InventoryPouch9a.GetItemSpan(z.Items.Data,(ushort)item));
+            flags.Add((ushort)item);
+        }
+        Log(i,p,q,"APPLIED","Legal same encounter; explicit form change only when required by Griseous Orb");
+    }
+    var bytes=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(bytes.ToArray())??throw new IOException("Readback failed");
+    if(!read.ChecksumsValid||!read.IsVersionValid()||read.Version!=sav.Version||read.OT!=sav.OT||read.ID32!=sav.ID32||read.Gender!=sav.Gender||read.Language!=sav.Language||!Party(read).SequenceEqual(party))throw new IOException("Identity or party changed");
+    for(int i=0;i<read.SlotCount;i++)
+    {
+        var p=read.GetBoxSlotAtIndex(i);
+        if(changed.TryGetValue(i,out var expected))
+        {
+            if(!Valid(p)||Digest(p)!=Digest(expected))throw new IOException("Changed slot readback "+i);
+        }
+        else if(Digest(p)!=box[i])throw new IOException("Unrelated box slot changed "+i);
+    }
+    if(sav is SAV9ZA oldZA&&read is SAV9ZA newZA)
+    {
+        for(ushort i=0;i<MyItem9a.ItemSaveSize;i++)
+        {
+            var a=oldZA.Items.GetItem(i);var b=newZA.Items.GetItem(i);
+            if(flags.Contains(i)){if(!b.IsHeld||b.Count!=a.Count)throw new IOException("Unique item flag readback "+i);a.IsHeld=true;}
+            if(a!=b)throw new IOException("Unexpected inventory change "+i);
+        }
+    }
+    else
+    {
+        var a=sav.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count)));
+        var b=read.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count)));
+        if(!a.SequenceEqual(b))throw new IOException("Unexpected inventory change");
+    }
+    if(!original.SequenceEqual(File.ReadAllBytes(template)))throw new IOException("Input changed");
+    var name=read.Context switch{EntityContext.Gen7b=>"savedata.bin",EntityContext.Gen8b=>"SaveData.bin",_=>"main"};
+    if(changed.Count!=0)File.WriteAllBytes(Path.Combine(output,name),bytes);
+    File.WriteAllText(Path.Combine(output,"STATUS.txt"),$"READBACK_VALID; Changed={changed.Count}; UniqueHeldFlags={flags.Count}; InputSHA256={Convert.ToHexString(SHA256.HashData(original))}; OutputSHA256={Convert.ToHexString(SHA256.HashData(changed.Count==0?original:bytes))}");
+}
 
 static void CustomerItemAudit(string template,string output)
 {
