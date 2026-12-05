@@ -182,7 +182,8 @@ public static class CindySwitchExport
         RecentTrainerCache.SetRecentTrainer(save);
         EncounterEvent.RefreshMGDB();
         bool Legal(PKM p)=>p.Species!=0&&!p.IsEgg&&p.GetType()==save.PKMType&&save.Personal.IsPresentInGame(p.Species,p.Form)&&p.ChecksumValid&&new LegalityAnalysis(p).Valid;
-        bool IdentityOK(PKM p)=>Own(p,save)&&p.Language==(int)LanguageID.ChineseS||new LegalityAnalysis(p).EncounterOriginal is MysteryGift;
+        bool FixedSource(IEncounterTemplate enc)=>enc is MysteryGift or IFixedTrainer {IsFixedTrainer:true};
+        bool IdentityOK(PKM p)=>Own(p,save)&&p.Language==(int)LanguageID.ChineseS||FixedSource(new LegalityAnalysis(p).EncounterOriginal);
         var seed=new List<PKM>();
         using var cross=new StreamWriter(Path.Combine(output,"cross-format-audit.tsv"));
         cross.WriteLine("Species\tForm\tSource\tDestination\tStage\tDetail");
@@ -257,10 +258,11 @@ public static class CindySwitchExport
             {
                 unsupported++;log.WriteLine($"{t.Key}\t{t.Species}\t{t.Shiny}\t{desired}\t{t.Item}\t{t.Move}\tUNSUPPORTED_SPECIES\t\t\t\t\t\t\t\t\t\t0\tNOT_PRESENT_IN_GAME");continue;
             }
-            var probe=save.BlankPKM;probe.Species=t.Species;probe.Form=0;
+            byte targetForm=save.Context==EntityContext.Gen9a&&t.Species==718?(byte)2:(byte)0;
+            var probe=save.BlankPKM;probe.Species=t.Species;probe.Form=targetForm;
             desired=t.Nature??LivingDexRecommendedBuild.GetProfile(probe).Nature;
             PKM? best=null;int attempts=0;
-            bool Matches(PKM p)=>Legal(p)&&IdentityOK(p)&&p.Species==t.Species&&p.IsShiny==t.Shiny&&p.Form==0&&p is not PK9 {Species:1007 or 1008,FormArgument:not 0};
+            bool Matches(PKM p)=>Legal(p)&&IdentityOK(p)&&p.Species==t.Species&&p.IsShiny==t.Shiny&&p.Form==targetForm&&p is not PK9 {Species:1007 or 1008,FormArgument:not 0};
             bool MoveOK(PKM p)=>t.Move==0||p.Move1==t.Move||p.Move2==t.Move||p.Move3==t.Move||p.Move4==t.Move;
             bool Required(PKM p)=>(t.Item==0||p.HeldItem==t.Item)&&MoveOK(p);
             bool Full(PKM p)=>Required(p)&&p.Nature==desired&&IVTotal(p)==186;
@@ -280,11 +282,23 @@ public static class CindySwitchExport
                 if(!Matches(q)||!Required(q))return;
                 var enc=new LegalityAnalysis(q).EncounterOriginal;
                 // Do not rewrite fixed distribution nature/IVs.
-                if(enc is not MysteryGift)
+                if(!FixedSource(enc))
                 {
                     var tuned=q.Clone();tuned.Nature=desired;tuned.IV_HP=tuned.IV_ATK=tuned.IV_DEF=tuned.IV_SPA=tuned.IV_SPD=tuned.IV_SPE=31;
                     tuned.ResetPartyStats();tuned.RefreshChecksum();
                     if(Matches(tuned)&&Required(tuned)&&Equals(enc,new LegalityAnalysis(tuned).EncounterOriginal))q=tuned;
+                    else
+                    {
+                        // Test nature and real IVs independently; a combined failure does not prove both are constrained.
+                        foreach(bool natureOnly in new[]{true,false})
+                        {
+                            var single=q.Clone();
+                            if(natureOnly)single.Nature=desired;
+                            else single.IV_HP=single.IV_ATK=single.IV_DEF=single.IV_SPA=single.IV_SPD=single.IV_SPE=31;
+                            single.ResetPartyStats();single.RefreshChecksum();
+                            if(Matches(single)&&Required(single)&&Equals(enc,new LegalityAnalysis(single).EncounterOriginal)&&Rank(single).CompareTo(Rank(q))>0)q=single;
+                        }
+                    }
                     if(q is IDynamaxLevel||q is IGigantamax)
                     {
                         var trial=q.Clone();if(trial is IDynamaxLevel d)d.DynamaxLevel=10;if(trial is IGigantamax g)g.CanGigantamax=true;
@@ -296,23 +310,23 @@ public static class CindySwitchExport
                 {
                     var trial=q.Clone();trial.CurrentLevel=(byte)lvl;trial.ResetPartyStats();trial.RefreshChecksum();
                     if(Matches(trial)&&Required(trial)&&Equals(enc,new LegalityAnalysis(trial).EncounterOriginal)){q=trial;break;}
-                    if(t.Move!=0||enc is MysteryGift)continue;
+                    if(t.Move!=0||FixedSource(enc))continue;
                     trial.SetMoveset();trial.HealPP();trial.ResetPartyStats();trial.RefreshChecksum();
                     if(Matches(trial)&&Required(trial)&&Equals(enc,new LegalityAnalysis(trial).EncounterOriginal)){q=trial;break;}
                 }
                 if(best is null||Rank(q).CompareTo(Rank(best))>0)best=q;
             }
-            foreach(var p in seed.Where(p=>p.Species==t.Species&&p.IsShiny==t.Shiny&&p.Form==0).OrderBy(p=>p.CurrentLevel))Offer(p);
+            foreach(var p in seed.Where(p=>p.Species==t.Species&&p.IsShiny==t.Shiny&&p.Form==targetForm).OrderBy(p=>p.CurrentLevel))Offer(p);
             if(best is null||!Full(best))
             {
                 // Reroll native encounter correlations rather than editing nature/IVs on a fixed PID.
-                var nativeProbe=save.BlankPKM;nativeProbe.Species=t.Species;nativeProbe.Form=0;
+                var nativeProbe=save.BlankPKM;nativeProbe.Species=t.Species;nativeProbe.Form=targetForm;
                 foreach(var origin in seed.Where(p=>p.Species==t.Species&&p.Context==save.Context).Select(p=>p.Version).Prepend(version).Concat(t.Species switch {1007=>new[]{GameVersion.SL},1008=>new[]{GameVersion.VL},_=>Array.Empty<GameVersion>()}).Distinct())
                 {
                     if(best is not null&&Full(best))break;
                     var trainer=new SimpleTrainerInfo(origin){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
                     var encounters=EncounterMovesetGenerator.GenerateEncounters(nativeProbe,trainer,Array.Empty<ushort>(),origin)
-                        .Where(e=>e.Context==save.Context&&e.Species==t.Species&&e.Form==0&&!e.IsEgg&&e is not MysteryGift&&e is not IFixedTrainer {IsFixedTrainer:true}&&(t.Shiny?e.Shiny!=Shiny.Never:!e.Shiny.IsShiny()))
+                        .Where(e=>e.Context==save.Context&&e.Species==t.Species&&e.Form==targetForm&&!e.IsEgg&&e is not MysteryGift&&(t.Shiny?e.Shiny!=Shiny.Never:!e.Shiny.IsShiny()))
                         .Distinct().OrderByDescending(e=>e is IFlawlessIVCount x?x.FlawlessIVCount:0).Take(48).ToArray();
                     foreach(var enc in encounters)
                     {
@@ -356,7 +370,7 @@ public static class CindySwitchExport
             {
                 missing++;log.WriteLine($"{t.Key}\t{t.Species}\t{t.Shiny}\t{desired}\t{t.Item}\t{t.Move}\tUNRESOLVED\t\t\t\t\t\t\t\t\t\t{attempts}\tBOUNDED_SEARCH_NO_VALID_MATCH");log.Flush();continue;
             }
-            var pbest=best;bool gift=new LegalityAnalysis(pbest).EncounterOriginal is MysteryGift;
+            var pbest=best;bool gift=FixedSource(new LegalityAnalysis(pbest).EncounterOriginal);
             bool full=Full(pbest);if(full)complete++;else review++;
             string status=full?"QUALITY_MATCH":"LEGAL_QUALITY_EXCEPTION";
             var dir=Path.Combine(output,"01-Opening");Directory.CreateDirectory(dir);
