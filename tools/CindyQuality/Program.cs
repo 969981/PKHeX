@@ -428,7 +428,12 @@ static void CustomerItemApply(string template,string output)
         if(item==0)continue;
         if(p.HeldItem!=0||copy.IsBoxSlotOverwriteProtected(i)||!Valid(p)){Log(i,p,q,"SKIPPED","Existing item, protected slot, or invalid baseline");continue;}
         q.HeldItem=item;
-        if(p.Species==487&&copy.Context is EntityContext.Gen8 or EntityContext.Gen8b)q.Form=1;
+        if(p.Species==487&&copy.Context is EntityContext.Gen8 or EntityContext.Gen8b)
+        {
+            q.Form=1;
+            // The origin forme uses Levitate; retain the original ability slot where legal.
+            q.RefreshAbility(p.AbilityNumber switch {2=>1,4=>2,_=>0});
+        }
         q.ResetPartyStats();q.RefreshChecksum();
         var la=new LegalityAnalysis(q);
         if(!Valid(q)||!Equals(new LegalityAnalysis(p).EncounterOriginal,la.EncounterOriginal))
