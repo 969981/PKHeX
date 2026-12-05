@@ -260,7 +260,7 @@ public static class CindySwitchExport
             var probe=save.BlankPKM;probe.Species=t.Species;probe.Form=0;
             desired=t.Nature??LivingDexRecommendedBuild.GetProfile(probe).Nature;
             PKM? best=null;int attempts=0;
-            bool Matches(PKM p)=>Legal(p)&&IdentityOK(p)&&p.Species==t.Species&&p.IsShiny==t.Shiny&&p.Form==0;
+            bool Matches(PKM p)=>Legal(p)&&IdentityOK(p)&&p.Species==t.Species&&p.IsShiny==t.Shiny&&p.Form==0&&p is not PK9 {Species:1007 or 1008,FormArgument:not 0};
             bool MoveOK(PKM p)=>t.Move==0||p.Move1==t.Move||p.Move2==t.Move||p.Move3==t.Move||p.Move4==t.Move;
             bool Required(PKM p)=>(t.Item==0||p.HeldItem==t.Item)&&MoveOK(p);
             bool Full(PKM p)=>Required(p)&&p.Nature==desired&&IVTotal(p)==186;
@@ -307,7 +307,7 @@ public static class CindySwitchExport
             {
                 // Reroll native encounter correlations rather than editing nature/IVs on a fixed PID.
                 var nativeProbe=save.BlankPKM;nativeProbe.Species=t.Species;nativeProbe.Form=0;
-                foreach(var origin in seed.Where(p=>p.Species==t.Species&&p.Context==save.Context).Select(p=>p.Version).Prepend(version).Distinct())
+                foreach(var origin in seed.Where(p=>p.Species==t.Species&&p.Context==save.Context).Select(p=>p.Version).Prepend(version).Concat(t.Species switch {1007=>new[]{GameVersion.SL},1008=>new[]{GameVersion.VL},_=>Array.Empty<GameVersion>()}).Distinct())
                 {
                     if(best is not null&&Full(best))break;
                     var trainer=new SimpleTrainerInfo(origin){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
@@ -317,6 +317,7 @@ public static class CindySwitchExport
                     foreach(var enc in encounters)
                     {
                         if(enc is not IEncounterConvertible conv)continue;
+                        if(enc is EncounterStatic9 {StarterBoxLegend:true})continue;
                         var crit=EncounterCriteria.Unrestricted with {Shiny=t.Shiny?Shiny.Always:Shiny.Never,Nature=desired};
                         var strict=crit with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
                         foreach(var criteria in new[]{strict,crit})
