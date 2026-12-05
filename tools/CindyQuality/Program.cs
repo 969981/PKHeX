@@ -5,6 +5,8 @@ EncounterEvent.RefreshMGDB();
 if(args.Length==4 && args[0]=="diagnose-import") DiagnoseImport(args[1],args[2],args[3]);
 else if(args.Length==3 && args[0]=="audit-customer-save") AuditCustomerSave(args[1],args[2]);
 else if(args.Length==3 && args[0]=="customer-item-apply") CustomerItemApply(args[1],args[2]);
+else if(args.Length==3 && args[0]=="customer-native-iv-search") CustomerNativeIVSearch(args[1],args[2]);
+else if(args.Length==4 && args[0]=="customer-transfer-preflight") CustomerTransferPreflight(args[1],args[2],args[3]);
 else if(args.Length==3 && args[0]=="customer-iv-audit") CustomerIVAudit(args[1],args[2]);
 else if(args.Length==3 && args[0]=="customer-item-audit") CustomerItemAudit(args[1],args[2]);
 else if(args.Length==3 && args[0]=="audit-dynamax") AuditDynamax(args[1],args[2]);
@@ -496,6 +498,121 @@ static void CustomerItemApply(string template,string output)
     File.WriteAllText(Path.Combine(output,"STATUS.txt"),$"READBACK_VALID; Changed={changed.Count}; UniqueHeldFlags={flags.Count}; InputSHA256={Convert.ToHexString(SHA256.HashData(original))}; OutputSHA256={Convert.ToHexString(SHA256.HashData(changed.Count==0?original:bytes))}");
 }
 
+
+
+static void CustomerNativeIVSearch(string template,string output)
+{
+    NewDir(output);
+    var original=File.ReadAllBytes(template);
+    var sav=SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
+    if(!sav.ChecksumsValid||!sav.IsVersionValid()||sav.OT!="Cindy"||sav.Gender!=1||sav.DisplayTID is not (55555 or 555555))throw new IOException("Expected Cindy carrier");
+    var copy=sav.Clone();var expected=new Dictionary<int,PKM>();
+    string[] Boxes(SaveFile x)=>Enumerable.Range(0,x.SlotCount).Select(i=>Digest(x.GetBoxSlotAtIndex(i))).ToArray();
+    string[] Party(SaveFile x)=>Enumerable.Range(0,x.PartyCount).Select(i=>Digest(x.GetPartySlotAtIndex(i))).ToArray();
+    var box=Boxes(sav);var party=Party(sav);
+    using var log=new StreamWriter(Path.Combine(output,"native-iv-search.tsv"));
+    log.WriteLine("Slot\tSpecies\tOldIV\tNewIV\tOldLevel\tNewLevel\tNature\tEncounter\tAttempts\tFullIVGenerated\tStatus\tDetail");
+    int targets=0;
+    for(int i=0;i<copy.SlotCount;i++)
+    {
+        var p=copy.GetBoxSlotAtIndex(i);
+        if(p.Species==0||Sum(p)==186||!Valid(p)||copy.IsBoxSlotOverwriteProtected(i))continue;
+        var enc=new LegalityAnalysis(p).EncounterOriginal;
+        if(enc is not (EncounterStatic8U or EncounterDist9)||enc is not IEncounterConvertible conv)continue;
+        if(enc.Context!=sav.Context||p is IHomeTrack {HasTracker:true})continue;
+        targets++;
+        var trainer=new SimpleTrainerInfo(p.Version){OT=p.OriginalTrainerName,ID32=p.ID32,Gender=p.OriginalTrainerGender,Language=p.Language};
+        var strict=EncounterCriteria.Unrestricted with {Shiny=p.IsShiny?Shiny.Always:Shiny.Never,Nature=p.Nature,IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
+        PKM? best=null;int tries=0,full=0;string reason="No exact candidate in bounded search";
+        for(int j=0;j<64;j++)
+        {
+            tries++;
+            try
+            {
+                var q=conv.ConvertToPKM(trainer,strict);
+                if(Sum(q)!=186)continue;
+                full++;
+                if(q.Species!=p.Species||q.Version!=p.Version||q.IsShiny!=p.IsShiny||q.Nature!=p.Nature||q.OriginalTrainerName!=p.OriginalTrainerName||q.ID32!=p.ID32||q.OriginalTrainerGender!=p.OriginalTrainerGender||q.Language!=p.Language)continue;
+                if(q.Form!=p.Form){q.Form=p.Form;q.RefreshAbility(p.AbilityNumber switch{2=>1,4=>2,_=>0});}
+                q.Ball=p.Ball;q.HeldItem=p.HeldItem;
+                q.SetMoves(new ushort[]{p.Move1,p.Move2,p.Move3,p.Move4});
+                q.EV_HP=p.EV_HP;q.EV_ATK=p.EV_ATK;q.EV_DEF=p.EV_DEF;q.EV_SPA=p.EV_SPA;q.EV_SPD=p.EV_SPD;q.EV_SPE=p.EV_SPE;
+                if(q is IDynamaxLevel d&&p is IDynamaxLevel pd)d.DynamaxLevel=pd.DynamaxLevel;
+                if(q is IGigantamax g&&p is IGigantamax pg)g.CanGigantamax=pg.CanGigantamax;
+                if(q.CurrentLevel>p.CurrentLevel)continue;
+                q.HealPP();q.ResetPartyStats();q.RefreshChecksum();
+                var la=new LegalityAnalysis(q);
+                if(!Valid(q)||!Equals(enc,la.EncounterOriginal)){reason=la.Report();continue;}
+                var scratch=copy.Clone();
+                var settings=EntityImportSettings.FromFlags(EntityImportFlags.Adapt|EntityImportFlags.Condition|EntityImportFlags.Checksum);
+                scratch.SetBoxSlotAtIndex(q.Clone(),i,settings);
+                var w=scratch.GetBoxSlotAtIndex(i);
+                if(!Valid(w)||!Identity(w,q)||!ExactBuild(w,q)||w.Form!=p.Form||w.Nature!=p.Nature||w.CurrentLevel>p.CurrentLevel||w.Ball!=p.Ball||w.IsShiny!=p.IsShiny||Sum(w)!=186||!Equals(enc,new LegalityAnalysis(w).EncounterOriginal)){reason="Target readback failed";continue;}
+                best=w;break;
+            }
+            catch(Exception ex){reason=ex.GetType().Name+": "+ex.Message;}
+        }
+        if(best is not null){copy.SetBoxSlotAtIndex(best.Clone(),i,EntityImportSettings.Verbatim);expected[i]=copy.GetBoxSlotAtIndex(i);reason="New native encounter RNG candidate; same encounter, nature, shiny, item, trainer, and non-increasing level";}
+        log.WriteLine($"{i}\t{p.Species}\t{Sum(p)}\t{(best is null?Sum(p):Sum(best))}\t{p.CurrentLevel}\t{best?.CurrentLevel??p.CurrentLevel}\t{p.Nature}\t{enc.GetType().Name}\t{tries}\t{full}\t{(best is null?"UNRESOLVED":"APPLIED")}\t{Clean(reason)}");
+        log.Flush();
+    }
+    var bytes=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(bytes.ToArray())??throw new IOException("Readback failed");
+    if(!read.ChecksumsValid||!read.IsVersionValid()||read.Version!=sav.Version||read.OT!=sav.OT||read.ID32!=sav.ID32||read.Gender!=sav.Gender||read.Language!=sav.Language||!Party(read).SequenceEqual(party))throw new IOException("Carrier or party changed");
+    for(int i=0;i<read.SlotCount;i++)
+    {
+        var p=read.GetBoxSlotAtIndex(i);
+        if(expected.TryGetValue(i,out var q)){if(!Valid(p)||Sum(p)!=186||Digest(p)!=Digest(q))throw new IOException("Readback slot "+i);}
+        else if(Digest(p)!=box[i])throw new IOException("Unrelated slot changed "+i);
+    }
+    var a=sav.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count)));
+    var b=read.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count)));
+    if(!a.SequenceEqual(b)||!original.SequenceEqual(File.ReadAllBytes(template)))throw new IOException("Input or inventory changed");
+    if(expected.Count>0)File.WriteAllBytes(Path.Combine(output,"main"),bytes);
+    File.WriteAllText(Path.Combine(output,"STATUS.txt"),$"READBACK_VALID; Targets={targets}; Applied={expected.Count}; InputSHA256={Convert.ToHexString(SHA256.HashData(original))}; OutputSHA256={Convert.ToHexString(SHA256.HashData(expected.Count==0?original:bytes))}");
+}
+static void CustomerTransferPreflight(string template,string candidates,string output)
+{
+    NewDir(output);
+    var original=File.ReadAllBytes(template);
+    var sav=SaveUtil.GetSaveFile(original.ToArray(),template)??throw new IOException("Unknown save");
+    if(!sav.ChecksumsValid||!sav.IsVersionValid())throw new IOException("Invalid save");
+    var targets=Enumerable.Range(0,sav.SlotCount).Select(i=>sav.GetBoxSlotAtIndex(i)).Where(p=>p.Species!=0&&Valid(p)&&Sum(p)<186).Select(p=>(p.Species,p.Form)).ToHashSet();
+    using var log=new StreamWriter(Path.Combine(output,"transfer-preflight.tsv"));
+    log.WriteLine("File\tSpecies\tForm\tSourceContext\tDestinationContext\tOrigin\tSourceValid\tSourceIV\tTrackerPresent\tTrackerRequired\tConversionResult\tDestinationValid\tStatus\tReport");
+    int relevant=0,blocked=0,pass=0;
+    foreach(var file in Directory.GetFiles(candidates,"*",SearchOption.AllDirectories).Order())
+    {
+        var ctx=Context(file);if(ctx==EntityContext.None||ctx==sav.Context)continue;
+        var p=Read(file,ctx);if(p is null||!targets.Contains((p.Species,p.Form))||Sum(p)!=186||p.IsShiny)continue;
+        relevant++;
+        var enc=new LegalityAnalysis(p).EncounterOriginal;bool valid=Valid(p),tracker=p is IHomeTrack {HasTracker:true},required=HomeTrackerUtil.IsRequired(enc,sav.Context);
+        string result="NOT_ATTEMPTED",state="SOURCE_INVALID",report="";bool destValid=false;
+        if(valid)
+        {
+            if(required&&!tracker){state="REAL_HOME_TRACKER_REQUIRED";blocked++;}
+            else if(!sav.Personal.IsPresentInGame(p.Species,p.Form))state="NOT_PRESENT";
+            else
+            {
+                try
+                {
+                    var q=EntityConverter.ConvertToType(p.Clone(),sav.PKMType,out var conv);
+                    result=conv.ToString();
+                    if(q is not null&&conv==EntityConverterResult.Success)
+                    {
+                        q.RefreshChecksum();var la=new LegalityAnalysis(q);
+                        destValid=Valid(q)&&Sum(q)==186&&q.Species==p.Species&&q.Form==p.Form&&q.Version==p.Version&&q.OriginalTrainerName==p.OriginalTrainerName&&q.ID32==p.ID32&&q.IsShiny==p.IsShiny;
+                        report=la.Report();
+                    }
+                    state=destValid?"OFFLINE_CONVERSION_VALID_ONLY":"CONVERSION_REJECTED";
+                    if(destValid)pass++;
+                }catch(Exception ex){state="ERROR";report=ex.Message;}
+            }
+        }
+        log.WriteLine($"{Path.GetFileName(file)}\t{p.Species}\t{p.Form}\t{ctx}\t{sav.Context}\t{p.Version}\t{valid}\t{Sum(p)}\t{tracker}\t{required}\t{result}\t{destValid}\t{state}\t{Clean(report)}");
+    }
+    if(!original.SequenceEqual(File.ReadAllBytes(template)))throw new IOException("Input changed");
+    File.WriteAllText(Path.Combine(output,"STATUS.txt"),$"AUDIT_ONLY; Relevant={relevant}; RealHOMERequired={blocked}; OfflineConversionValid={pass}; OriginalSHA256={Convert.ToHexString(SHA256.HashData(original))}");
+}
 
 static void CustomerIVAudit(string template,string output)
 {
