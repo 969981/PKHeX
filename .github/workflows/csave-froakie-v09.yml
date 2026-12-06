@@ -1,0 +1,26 @@
+name: CSAVE V0.9 - verify Froakie seed and local carrier
+on:
+  push:
+    branches: [ci/csave-v01]
+    paths: ['.github/workflows/csave-froakie-v09.yml','tools/CSaveFroakie/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: |
+          cp tools/CBoxAudit/CBoxAudit.csproj tools/CSaveFroakie/CSaveFroakie.csproj
+          dotnet publish tools/CSaveFroakie/CSaveFroakie.csproj -c Release -r linux-x64 --self-contained true -o publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CSAVE-Froakie-V09-Linux
+          path: publish/
+          retention-days: 7
