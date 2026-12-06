@@ -33,6 +33,7 @@ internal static class QualityAudit
         }
         var pool=new Dictionary<(ushort,byte),List<PKM>>();
         int files=0,invalid=0,shiny=0,normal=0,missing=0,six=0,shiny6=0,selectedValid=0,modified=0,fixedSources=0;
+        var diagnostic=new Dictionary<string,int>(); int form_trials=0,form_added_shiny=0,form_added_normal=0,alcremie_variants=0;
         var attempted=new Dictionary<string,int>();var accepted=new Dictionary<string,int>();var rejected=new Dictionary<string,int>();
         void Count(Dictionary<string,int> d,string key)=>d[key]=d.GetValueOrDefault(key)+1;
         foreach(var file in Directory.EnumerateFiles(input,"*",SearchOption.AllDirectories).Order())
@@ -47,6 +48,36 @@ internal static class QualityAudit
             }catch(Exception){invalid++;}
         }
         if(files==0)throw new IOException("No classified candidates");
+        // Snapshot sources: no recursive use of speculative results.
+        var seed=pool.Values.SelectMany(x=>x).GroupBy(x=>x.Species).ToDictionary(x=>x.Key,x=>x.OrderByDescending(p=>p.IsShiny).ThenByDescending(IV).ThenBy(p=>p.CurrentLevel).ToArray());
+        using(var forms=new StreamWriter(Path.Combine(output,"form-change-audit.tsv")))
+        {
+            forms.WriteLine("Species\tForm\tSourceForm\tShiny\tResult");
+            foreach(var k in targets.OrderBy(x=>x.Item1).ThenBy(x=>x.Item2))
+            {
+                if(pool.TryGetValue(k,out var current)&&current.Any(p=>p.IsShiny))continue;
+                if(!seed.TryGetValue(k.Item1,out var candidates))continue;
+                foreach(var src in candidates.GroupBy(p=>(p.Form,p.IsShiny,p.Version)).Select(x=>x.First()).Take(32))
+                {
+                    if(src.Form==k.Item2||!FormInfo.IsFormChangeable(src.Species,src.Form,k.Item2,src.Context,save.Context))continue;
+                    if(!src.IsShiny&&pool.ContainsKey(k))continue;
+                    form_trials++;
+                    var p=src.Clone();var enc=new LegalityAnalysis(src).EncounterOriginal;
+                    try{
+                        p.Form=k.Item2;
+                        p.RefreshAbility(p.AbilityNumber==4?2:p.AbilityNumber==2?1:0);
+                        p.ResetPartyStats();
+                        if(p is PB7 b7)b7.ResetCalculatedValues();
+                        if(!Valid(p,save.Context)||!Equals(enc,new LegalityAnalysis(p).EncounterOriginal))continue;
+                        if(!pool.TryGetValue(k,out var a))pool[k]=a=[];
+                        a.Add(p);
+                        if(p.IsShiny)form_added_shiny++;else form_added_normal++;
+                        forms.WriteLine($"{k.Item1}\t{k.Item2}\t{src.Form}\t{src.IsShiny}\tLEGAL_SAME_SPECIES_FORM_CHANGE");
+                        if(p.IsShiny)break;
+                    }catch(Exception){}
+                }
+            }
+        }
         using var log=new StreamWriter(Path.Combine(output,"selected-quality.tsv"));
         log.WriteLine("Species\tForm\tColorStatus\tIVTotal\tLevel\tOrigin\tNature\tMoves\tRelearn\tEVTotal\tAVTotal\tGVEffective\tDynamax\tGmax\tTera\tHeldItem\tOTMemory\tHTMemory\tAcceptedEdits\tRejectedEdits");
         foreach(var k in targets.OrderBy(x=>x.Item1).ThenBy(x=>x.Item2))
@@ -62,11 +93,12 @@ internal static class QualityAudit
                 Count(attempted,name);
                 var q=p.Clone();
                 try{
-                    change(q);q.ResetPartyStats();
+                    change(q);q.ResetPartyStats();if(q is PB7 b7)b7.ResetCalculatedValues();
                     if(Same(before,q)&&Valid(q,save.Context)&&Equals(enc,new LegalityAnalysis(q).EncounterOriginal)){
                         p=q;ok.Add(name);Count(accepted,name);return;
                     }
-                }catch(Exception){}
+                var failure=new LegalityAnalysis(q);if(!failure.Valid)Count(diagnostic,name+":"+failure.Report().Replace('\r',' ').Replace('\n',' '));
+                }catch(Exception ex){Count(diagnostic,name+":"+ex.GetType().Name);}
                 bad.Add(name);Count(rejected,name);
             }
             if(enc is MysteryGift or IFixedTrainer {IsFixedTrainer:true})fixedSources++;
@@ -79,8 +111,8 @@ internal static class QualityAudit
                     g.GV_DEF=(byte)(10-GanbaruExtensions.GetBias(q.IV_DEF));g.GV_SPA=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPA));
                     g.GV_SPD=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPD));g.GV_SPE=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPE));
                 });
-                if(p is IDynamaxLevel)Try("Dynamax10",q=>((IDynamaxLevel)q).DynamaxLevel=10);
-                if(p is IGigantamax)Try("Gmax",q=>((IGigantamax)q).CanGigantamax=true);
+                if(save.Context==EntityContext.Gen8 && p is IDynamaxLevel)Try("Dynamax10",q=>((IDynamaxLevel)q).DynamaxLevel=10);
+                if(save.Context==EntityContext.Gen8 && p is IGigantamax)Try("Gmax",q=>((IGigantamax)q).CanGigantamax=true);
                 if(p is ITeraType && TeraTypeUtil.CanChangeTeraType(p.Species))
                     Try("STABTera",q=>((ITeraType)q).SetTeraType(TeraTypeUtil.GetTeraTypeImport(q.PersonalInfo.Type1,q.PersonalInfo.Type2)));
                 if(save.Context is EntityContext.Gen8 or EntityContext.Gen8b or EntityContext.Gen9 or EntityContext.Gen9a)
@@ -91,6 +123,23 @@ internal static class QualityAudit
                         if(pi.SPE>=75){q.EV_SPE=252;q.EV_HP=6;}else{q.EV_HP=252;q.EV_DEF=6;}
                     });
             }
+            if(enc is not MysteryGift && enc is not IFixedTrainer {IsFixedTrainer:true})
+            {
+                Try("SuggestedRelearn",q=>{
+                    Span<ushort> moves=stackalloc ushort[4];moves.Clear();
+                    new LegalityAnalysis(q).GetSuggestedRelearnMovesFromEncounter(moves);
+                    q.SetRelearnMoves(moves);
+                });
+                if(p.Move1==0)Try("SuggestedCurrentMoves",q=>{q.SetMoveset();q.HealPP();});
+            }
+            if(p.Species==(ushort)Species.Alcremie && p is IFormArgument)
+            {
+                for(uint deco=0;deco<=FormArgumentUtil.GetFormArgumentMax(p.Species,p.Form,p.Context);deco++)
+                {
+                    var variant=p.Clone();((IFormArgument)variant).FormArgument=deco;
+                    if(Valid(variant,save.Context)&&Equals(enc,new LegalityAnalysis(variant).EncounterOriginal))alcremie_variants++;
+                }
+            }
             if(!Valid(p,save.Context)||!Same(before,p))throw new InvalidOperationException("Selected readback failed");
             selectedValid++;if(ok.Count>0)modified++;
             string av=p is IAwakened aw?aw.AwakeningSum().ToString():"NA";
@@ -98,7 +147,7 @@ internal static class QualityAudit
             log.WriteLine(string.Join("\t",new object[]{k.Item1,k.Item2,p.IsShiny?"SHINY":"NORMAL_LOCK_UNPROVEN",IV(p),p.CurrentLevel,p.Version,p.Nature,$"{p.Move1},{p.Move2},{p.Move3},{p.Move4}",$"{p.RelearnMove1},{p.RelearnMove2},{p.RelearnMove3},{p.RelearnMove4}",EV(p),av,gv,Read(p,"DynamaxLevel"),Read(p,"CanGigantamax"),Read(p,"TeraType"),p.HeldItem,Read(p,"OriginalTrainerMemory"),Read(p,"HandlingTrainerMemory"),string.Join(",",ok),string.Join(",",bad)}));
         }
         if(shiny+normal+missing!=targets.Count)throw new InvalidOperationException("Target count invariant");
-        var json=JsonSerializer.Serialize(new {game,targets=targets.Count,files,invalid,shiny,normal_only_unproven=normal,missing,selected_true6v=six,selected_shiny_true6v=shiny6,selected_valid_readback=selectedValid,selected_with_accepted_edits=modified,fixed_sources_preserved=fixedSources,attempted,accepted,rejected,final_ready=false,limitation="Merged real historical and neutral proof candidate files. Trial edits in memory only, no PKM export; accepted edits not necessarily changes or optimal competitive sets. No lock proof, no gender/argument completeness, no actual customer save writes. Source OT identity not changed."},new JsonSerializerOptions{WriteIndented=true});
+        var json=JsonSerializer.Serialize(new {game,targets=targets.Count,files,invalid,shiny,normal_only_unproven=normal,missing,selected_true6v=six,selected_shiny_true6v=shiny6,selected_valid_readback=selectedValid,selected_with_accepted_edits=modified,fixed_sources_preserved=fixedSources,form_trials,form_added_shiny,form_added_normal,alcremie_variants,attempted,accepted,rejected,diagnostic,final_ready=false,limitation="Merged real historical and neutral proof candidate files. Trial edits in memory only, no PKM export; accepted edits not necessarily changes or optimal competitive sets. No lock proof, no full gender/argument completeness; Alcremie decoration probes counted separately, no actual customer save writes. Source OT identity not changed."},new JsonSerializerOptions{WriteIndented=true});
         File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 }

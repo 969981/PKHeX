@@ -1,0 +1,110 @@
+name: CBOX V0.8 - form changes, AV repair and relearn audit
+on:
+  push:
+    branches: [ci/cbox-v02]
+    paths:
+      - '.github/workflows/cbox-v08.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - game: GE
+            run: 46801696414
+            artifact: Cindy-Switch-NativeV2-GE-max-CANDIDATES
+          - game: GP
+            run: 46801696414
+            artifact: Cindy-Switch-NativeV2-GP-max-CANDIDATES
+          - game: BD
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-BD-max-CANDIDATES
+          - game: SP
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SP-max-CANDIDATES
+          - game: SW
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SW-max-CANDIDATES
+          - game: SH
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SH-max-CANDIDATES
+          - game: SL
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-SL-max-CANDIDATES
+          - game: VL
+            run: 46800463350
+            artifact: Cindy-Switch-Wave2-VL-max-CANDIDATES
+          - game: PLA
+            run: 46798669506
+            artifact: Cindy-Switch-V1-PLA-max-CANDIDATES
+          - game: ZA
+            run: 46803747617
+            artifact: Cindy-Switch-AlphaV1-ZA-nonalpha-max-CANDIDATES
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: source/base
+      - uses: actions/download-artifact@v4
+        if: matrix.game == 'ZA'
+        with:
+          name: Cindy-Switch-AlphaV1-ZA-alpha-max-CANDIDATES
+          run-id: 46803747617
+          github-token: ${{ github.token }}
+          path: source/alpha
+      - uses: actions/download-artifact@v4
+        if: matrix.game == 'PLA'
+        with:
+          pattern: Cindy-Switch-AlphaV1-PLA-*-CANDIDATES
+          run-id: 46803747617
+          github-token: ${{ github.token }}
+          path: source/pla-extra
+      - uses: actions/download-artifact@v4
+        if: matrix.game == 'GE' || matrix.game == 'GP'
+        with:
+          name: Cindy-Switch-NativeV2-${{ matrix.game }}-low-CANDIDATES
+          run-id: 46801696414
+          github-token: ${{ github.token }}
+          path: source/low
+      - uses: actions/download-artifact@v4
+        if: matrix.game == 'ZA'
+        with:
+          name: Cindy-Switch-AlphaV1-ZA-alpha-low-CANDIDATES
+          run-id: 46803747617
+          github-token: ${{ github.token }}
+          path: source/low
+      - uses: actions/download-artifact@v4
+        with:
+          name: CBOX-V05-${{ matrix.game }}-gap-probe
+          run-id: 47600376638
+          github-token: ${{ github.token }}
+          path: source/v05
+      - uses: actions/download-artifact@v4
+        with:
+          name: CBOX-V06-${{ matrix.game }}-evolution
+          run-id: 47600882189
+          github-token: ${{ github.token }}
+          path: source/v06
+      - name: Merge candidates and trial quality edits with actual PKHeX
+        run: dotnet run --project tools/CBoxAudit/CBoxAudit.csproj -c Release -- quality ${{ matrix.game }} source output
+      - run: cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: CBOX-V08-${{ matrix.game }}-audit
+          path: output/
+          retention-days: 7
