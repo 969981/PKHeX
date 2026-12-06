@@ -4,7 +4,7 @@ internal static class ZAVivillonAudit
 {
     public static int Run(string path,string output)
     {
-        var bytes=File.ReadAllBytes(path);var save=RealCarrier.Load(path);if(save.Version!=GameVersion.ZA)throw new IOException("ZA only");
+        var synthetic=path=="--blank";var bytes=synthetic?Array.Empty<byte>():File.ReadAllBytes(path);var save=synthetic?BlankSaveFile.Get(GameVersion.ZA,"CBOX",LanguageID.English):RealCarrier.Load(path);if(save.Version!=GameVersion.ZA)throw new IOException("ZA only");
         Directory.CreateDirectory(output);EncounterEvent.RefreshMGDB();
         var tr=new SimpleTrainerInfo(save.Version){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
         var tree=EvolutionTree.Evolves9a;
@@ -15,7 +15,9 @@ internal static class ZAVivillonAudit
         }
         var q=save.BlankPKM;q.Species=665;q.Form=8;q.CurrentLevel=100;q.Gender=0;
         var gifts=EncounterMovesetGenerator.GenerateEncounters(q,tr,Array.Empty<ushort>(),save.Version).OfType<EncounterGift9a>().Where(e=>e.Species==665&&e.Form==8).Distinct().ToArray();
-        int originValid=0,evolvedValid=0,probes=0;
+        int originValid=0,evolvedValid=0,probes=0,targetFormValid=0;
+        using var abilities=new StreamWriter(Path.Combine(output,"ability-stages.tsv"));
+        abilities.WriteLine("OriginLocation\tTargetForm\tLevel\tOriginAbility\tOriginSlot\tEvolvedAbility\tEvolvedSlot\tOriginSeedResult\tEvolvedSeedResult\tSameSeed\tEvolvedValid");
         using var chainlog=new StreamWriter(Path.Combine(output,"match-stages.tsv"));
         chainlog.WriteLine("Form\tLevel\tDiscard\tChain\tGiftInPossible\tExactMatch\tRating\tGiftInMatched");
         using(var log=new StreamWriter(Path.Combine(output,"evolution-probe.tsv"))){
@@ -24,8 +26,10 @@ internal static class ZAVivillonAudit
                 var p=e.ConvertToPKM(tr,EncounterCriteria.Unrestricted);p.RefreshChecksum();bool valid=new LegalityAnalysis(p).Valid;if(valid)originValid++;
                 for(byte f=0;f<save.Personal[666].FormCount;f++)foreach(byte lv in new byte[]{12,13,100}){
                     if(!save.Personal.IsPresentInGame(666,f))continue;
-                    var r=(PA9)p.Clone();r.Species=666;r.Form=f;r.CurrentLevel=lv;r.Nickname=SpeciesName.GetSpeciesNameGeneration(666,r.Language,r.Generation);r.IsNicknamed=false;r.RefreshAbility(r.AbilityNumber==2?1:0);r.SetMoveset();r.SetPlusFlags(r.PersonalInfo,PlusRecordApplicatorOption.LegalCurrentTM);r.HealPP();r.ResetPartyStats();r.RefreshChecksum();
-                    var a=new LegalityAnalysis(r);probes++;if(a.Valid)evolvedValid++;
+                    var r=(PA9)p.Clone();r.Species=666;r.Form=f;r.CurrentLevel=lv;r.Nickname=SpeciesName.GetSpeciesNameGeneration(666,r.Language,r.Generation);r.IsNicknamed=false;r.RefreshAbility(p.AbilityNumber switch { 1=>0, 2=>1, 4=>2, _=>throw new InvalidOperationException($"Unexpected ability slot {p.AbilityNumber}") });r.SetMoveset();r.SetPlusFlags(r.PersonalInfo,PlusRecordApplicatorOption.LegalCurrentTM);r.HealPP();r.ResetPartyStats();r.RefreshChecksum();
+                    var a=new LegalityAnalysis(r);probes++;if(a.Valid){evolvedValid++;if(f==8)targetFormValid++;}
+                    var originSeedResult=e.TryGetSeed(p,out ulong originSeed);var evolvedSeedResult=e.TryGetSeed(r,out ulong evolvedSeed);
+                    abilities.WriteLine($"{e.Location}\t{f}\t{lv}\t{p.Ability}\t{p.AbilityNumber}\t{r.Ability}\t{r.AbilityNumber}\t{originSeedResult}\t{evolvedSeedResult}\t{originSeedResult==SeedCorrelationResult.Success&&evolvedSeedResult==SeedCorrelationResult.Success&&originSeed==evolvedSeed}\t{a.Valid}");
                     if(f==8){
                         var origin=new EvolutionOrigin(r.Species,r.Context,r.Generation,r.MetLevel,r.CurrentLevel);
                         foreach(bool discard in new[]{false,true}){
@@ -42,7 +46,7 @@ internal static class ZAVivillonAudit
                 }
             }
         }
-        if(!File.ReadAllBytes(path).SequenceEqual(bytes))throw new IOException("Original modified");
-        var json=JsonSerializer.Serialize(new{giftTemplates=gifts.Length,originValid,probes,evolvedValid,limitation="Read-only native resource lineage and evolution probes; no modified legality, no save writes."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
+        if(!synthetic&&!File.ReadAllBytes(path).SequenceEqual(bytes))throw new IOException("Original modified");
+        var json=JsonSerializer.Serialize(new{giftTemplates=gifts.Length,originValid,probes,evolvedValid,targetFormValid,synthetic,limitation="Read-only native resource lineage and evolution probes; no modified legality, no save writes."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 }
