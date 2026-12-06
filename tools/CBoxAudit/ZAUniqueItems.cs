@@ -27,7 +27,7 @@ internal static class ZAUniqueItems
         inv.CopyTo(copy);var data=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray(),path)??throw new IOException("Readback");
         if(!read.ChecksumsValid||!read.IsVersionValid()||read.ID32!=save.ID32||read.OT!=save.OT||read.Gender!=save.Gender||read.Language!=save.Language||read.PartyCount!=party.Length)throw new IOException("Carrier");
         for(int i=0;i<slots.Length;i++){var p=read.GetBoxSlotAtIndex(i);if(!Stored(p).SequenceEqual(Stored(slots[i]))||p.Species!=0&&(!p.ChecksumValid||!new LegalityAnalysis(p).Valid))throw new IOException("Slot");}
-        for(int i=0;i<party.Length;i++)if(!Stored(read.GetPartySlotAtIndex(i)).SequenceEqual(Stored(party[i]))throw new IOException("Party");
+        for(int i=0;i<party.Length;i++)if(!Stored(read.GetPartySlotAtIndex(i)).SequenceEqual(Stored(party[i])))throw new IOException("Party");
         var actual=Counts(read);if(actual.Count!=expected.Count||expected.Any(x=>actual.GetValueOrDefault(x.Key)!=x.Value))throw new IOException("Inventory readback");
         if(!File.ReadAllBytes(path).SequenceEqual(original))throw new IOException("Original");
         File.WriteAllBytes(Path.Combine(output,"main"),data);
