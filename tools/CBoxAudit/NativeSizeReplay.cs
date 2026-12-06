@@ -42,7 +42,7 @@ internal static class NativeSizeReplay
         var source=File.ReadAllBytes(path);var save=RealCarrier.Load(path);Directory.CreateDirectory(output);EncounterEvent.RefreshMGDB();
         var rows=File.ReadLines(list).Skip(1).Where(x=>!string.IsNullOrWhiteSpace(x)).Select(x=>x.Split('\t')).ToDictionary(x=>int.Parse(x[0]));
         if(rows.Values.Select(x=>x[9]).Distinct().Count()!=rows.Count)throw new IOException("Duplicate seed");
-        var prior=Enumerable.Range(0,save.SlotCount).Select(save.GetBoxSlotAtIndex).ToArray();var copy=save.Clone();
+        var prior=Enumerable.Range(0,save.SlotCount).Select(i=>save.GetBoxSlotAtIndex(i)).ToArray();var copy=save.Clone();
         var bag=save.Inventory.Pouches.SelectMany(x=>x.Items.Select(i=>(x.Type,i.Index,i.Count))).ToArray();
         var party=Enumerable.Range(0,save.PartyCount).Select(i=>Stored(save.GetPartySlotAtIndex(i))).ToArray();
         var changes=new Dictionary<int,PKM>();var proofs=new Dictionary<int,ulong>();int rejected=0,natureChanged=0,independent=0;
