@@ -83,7 +83,10 @@ internal static class NativeSizeSeedAudit
                     trials++;attempts++;
                     if(!LumioseRNG.GenerateData(p,param,crit,seed)||p.IVTotal!=186||p.IsShiny!=old.IsShiny)continue;fullHits++;
                     histogram[p.Scale]++;if(p.Scale!=255)continue;maxHits++;
-                    p.StatAlignment=za.StatAlignment;p.ResetPartyStats();p.RefreshChecksum();
+                    // Retain the already legal evolved ability only when the native slot agrees.
+// Verify() and exact encounter matching remain mandatory.
+if(p.AbilityNumber==za.AbilityNumber)p.Ability=za.Ability;
+p.StatAlignment=za.StatAlignment;p.ResetPartyStats();p.RefreshChecksum();
                     var check=new LegalityAnalysis(p);bool preserved=Same(p,old)&&!p.IsAlpha,seedOK=LumioseRNG.Verify(p,param,seed),sameEncounter=Equals(e,check.EncounterOriginal);
                     detail.WriteLine($"{i}\t{p.Species}\t{seed:X16}\t{param.Correlation}\t{old.Gender}\t{p.Gender}\t{old.Ability}\t{p.Ability}\t{old.AbilityNumber}\t{p.AbilityNumber}\t{preserved}\t{seedOK}\t{check.Valid}\t{sameEncounter}\t{Clean(check.Report())}");
                     if(!preserved||!seedOK||!check.Valid||!sameEncounter||!used.Add(seed)){why=$"Preserved={preserved}; Seed={seedOK}; Legal={check.Valid}; Encounter={sameEncounter}";rejects[why]=rejects.GetValueOrDefault(why)+1;continue;}
