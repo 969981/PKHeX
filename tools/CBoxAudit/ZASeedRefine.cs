@@ -30,9 +30,9 @@ internal static class ZASeedRefine
             if(IV(old)==186)continue;
             targets++;
             var enc=new LegalityAnalysis(old).EncounterOriginal;
-            if(enc is not (EncounterSlot9a or EncounterStatic9a)){failed++;log.WriteLine($"{slot}\t{old.Species}\t{old.Form}\t{IV(old)}\t{IV(old)}\t\t\t{enc.GetType().Name}\t\t\t\tUNSUPPORTED\tNo supported native slot/static");continue;}
+            if(enc is not (EncounterSlot9a or EncounterStatic9a or EncounterGift9a {IsFixedTrainer:false})){failed++;log.WriteLine($"{slot}\t{old.Species}\t{old.Form}\t{IV(old)}\t{IV(old)}\t\t\t{enc.GetType().Name}\t\t\t\tUNSUPPORTED\tNo supported native slot/static/self-ID gift");continue;}
             var pi=PersonalTable.ZA[enc.Species,enc.Form];
-            var param=enc switch {EncounterSlot9a e=>e.GetParams(pi,true,true),EncounterStatic9a e=>e.GetParams(pi,true,true),_=>throw new IOException("Unsupported")};
+            var param=enc switch {EncounterSlot9a e=>e.GetParams(pi,true,true),EncounterStatic9a e=>e.GetParams(pi,true,true),EncounterGift9a e=>e.GetParams(pi),_=>throw new IOException("Unsupported")};
             var stream=new Xoroshiro128Plus(Util.Rand.Rand64());PA9? best=null;ulong chosen=0;
             string reason="No matching candidate in budget";
             // Preserve original verified evolution, plus-move records, met data and trainer.
