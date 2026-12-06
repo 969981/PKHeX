@@ -1,0 +1,26 @@
+name: CSAVE V1.5 - native game mystery gift audit
+on:
+  push:
+    branches: [ci/csave-v01]
+    paths: ['.github/workflows/csave-native-gift-v15.yml','tools/CSaveNativeGift/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: |
+          cp tools/CBoxAudit/CBoxAudit.csproj tools/CSaveNativeGift/CSaveNativeGift.csproj
+          dotnet publish tools/CSaveNativeGift/CSaveNativeGift.csproj -c Release -r linux-x64 --self-contained true -o publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CSAVE-NativeGift-V15-Linux
+          path: publish/
+          retention-days: 7
