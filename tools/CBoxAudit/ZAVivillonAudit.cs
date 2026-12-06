@@ -1,0 +1,34 @@
+using PKHeX.Core;
+using System.Text.Json;
+internal static class ZAVivillonAudit
+{
+    public static int Run(string path,string output)
+    {
+        var bytes=File.ReadAllBytes(path);var save=RealCarrier.Load(path);if(save.Version!=GameVersion.ZA)throw new IOException("ZA only");
+        Directory.CreateDirectory(output);EncounterEvent.RefreshMGDB();
+        var tr=new SimpleTrainerInfo(save.Version){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
+        var tree=EvolutionTree.Evolves9a;
+        using(var log=new StreamWriter(Path.Combine(output,"lineage.tsv"))){
+            log.WriteLine("Species\tForm\tPresent\tPreEvolutions\tForwardEvolutions");
+            foreach(ushort s in new ushort[]{664,665,666})for(byte f=0;f<save.Personal[s].FormCount;f++)
+                log.WriteLine($"{s}\t{f}\t{save.Personal.IsPresentInGame(s,f)}\t{string.Join(",",tree.Reverse.GetPreEvolutions(s,f).Select(x=>$"{x.Species}/{x.Form}"))}\t{string.Join(",",tree.Forward.GetEvolutions(s,f).Select(x=>$"{x.Species}/{x.Form}"))}");
+        }
+        var q=save.BlankPKM;q.Species=665;q.Form=8;q.CurrentLevel=100;q.Gender=0;
+        var gifts=EncounterMovesetGenerator.GenerateEncounters(q,tr,Array.Empty<ushort>(),save.Version).OfType<EncounterGift9a>().Where(e=>e.Species==665&&e.Form==8).Distinct().ToArray();
+        int originValid=0,evolvedValid=0,probes=0;
+        using(var log=new StreamWriter(Path.Combine(output,"evolution-probe.tsv"))){
+            log.WriteLine("OriginLocation\tOriginForm\tTargetForm\tLevel\tOriginalValid\tEvolvedValid\tMatchedSpecies\tMatchedForm\tMatchType\tReport");
+            foreach(var e in gifts){
+                var p=e.ConvertToPKM(tr,EncounterCriteria.Unrestricted);p.RefreshChecksum();bool valid=new LegalityAnalysis(p).Valid;if(valid)originValid++;
+                for(byte f=0;f<save.Personal[666].FormCount;f++)foreach(byte lv in new byte[]{12,13,100}){
+                    if(!save.Personal.IsPresentInGame(666,f))continue;
+                    var r=(PA9)p.Clone();r.Species=666;r.Form=f;r.CurrentLevel=lv;r.Nickname=SpeciesName.GetSpeciesNameGeneration(666,r.Language,r.Generation);r.IsNicknamed=false;r.RefreshAbility(r.AbilityNumber==2?1:0);r.SetMoveset();r.SetPlusFlags(r.PersonalInfo,PlusRecordApplicatorOption.LegalCurrentTM);r.HealPP();r.ResetPartyStats();r.RefreshChecksum();
+                    var a=new LegalityAnalysis(r);probes++;if(a.Valid)evolvedValid++;
+                    log.WriteLine($"{e.Location}\t{e.Form}\t{f}\t{lv}\t{valid}\t{a.Valid}\t{a.EncounterOriginal.Species}\t{a.EncounterOriginal.Form}\t{a.EncounterOriginal.GetType().Name}\t{a.Report().Replace('\t',' ').Replace('\n',' ').Replace('\r',' ')}");
+                }
+            }
+        }
+        if(!File.ReadAllBytes(path).SequenceEqual(bytes))throw new IOException("Original modified");
+        var json=JsonSerializer.Serialize(new{giftTemplates=gifts.Length,originValid,probes,evolvedValid,limitation="Read-only native resource lineage and evolution probes; no modified legality, no save writes."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
+    }
+}
