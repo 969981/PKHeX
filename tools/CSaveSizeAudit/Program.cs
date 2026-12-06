@@ -1,7 +1,8 @@
 using PKHeX.Core;
 using System.Text.Json;
 using System.Security.Cryptography;
-if(args.Length!=2)throw new ArgumentException("save output");
+if(args.Length!=3)throw new ArgumentException("save output seeds");
+var seeds=File.ReadLines(args[2]).Where(l=>!string.IsNullOrWhiteSpace(l)).Select(l=>ulong.Parse(l.Split('\t').Last())).Distinct().ToArray();
 var input=args[0];var output=args[1];Directory.CreateDirectory(output);
 var raw=File.ReadAllBytes(input);var s=SaveUtil.GetSaveFile(raw.ToArray(),input)??throw new IOException("Unknown save");
 if(!s.ChecksumsValid||!s.IsVersionValid()||s.OT!="Cindy"||s.Gender!=1||s.DisplayTID is not(55555 or 555555))throw new IOException("Carrier identity");
@@ -28,9 +29,9 @@ bool Tracker(PKM p)=>p is IHomeTrack{HasTracker:true};
 string Key(MysteryGift g)=>$"{g.GetType().Name}:{g.CardID}:{g.Species}:{g.Form}:{g.ID32}:{g.OriginalTrainerName}";
 string CardHash(MysteryGift g)=>g is DataMysteryGift d?Hash(d.Write().ToArray()):Key(g);
 bool Eligible(MysteryGift g)=>Scope(g)&&(s.Context==EntityContext.Gen7b||!HomeTrackerUtil.IsRequired(g,s.Context))&&s.Personal.IsPresentInGame(g.Species,g.Form);
-var htRows=new List<object>();var copy=s.Clone();var changes=new Dictionary<int,string>();var rows=new List<object>();var zaRows=new List<object>();var cardRows=new List<object>();
+var strictRows=new List<object>();var copy=s.Clone();var changes=new Dictionary<int,string>();var rows=new List<object>();var zaRows=new List<object>();var cardRows=new List<object>();
 int Size(PKM p)=>p is IScaledSize3 t?t.Scale:p is IScaledSize z?z.HeightScalar:-1;
-bool Same(PKM p,PKM q)=>p.Species==q.Species&&p.Form==q.Form&&p.ID32==q.ID32&&p.OriginalTrainerName==q.OriginalTrainerName&&p.OriginalTrainerGender==q.OriginalTrainerGender&&p.Language==q.Language&&p.Version==q.Version&&p.IsShiny==q.IsShiny&&p.IsEgg==q.IsEgg&&p.Ball==q.Ball&&p.Nature==q.Nature&&p.StatAlignment==q.StatAlignment&&p.CurrentLevel==q.CurrentLevel&&p.IV_HP==q.IV_HP&&p.IV_ATK==q.IV_ATK&&p.IV_DEF==q.IV_DEF&&p.IV_SPA==q.IV_SPA&&p.IV_SPD==q.IV_SPD&&p.IV_SPE==q.IV_SPE&&p.EncryptionConstant==q.EncryptionConstant&&p.PID==q.PID&&p.HeldItem==q.HeldItem&&p.MetLevel==q.MetLevel&&p.Move1==q.Move1&&p.Move2==q.Move2&&p.Move3==q.Move3&&p.Move4==q.Move4&&p.EV_HP==q.EV_HP&&p.EV_ATK==q.EV_ATK&&p.EV_DEF==q.EV_DEF&&p.EV_SPA==q.EV_SPA&&p.EV_SPD==q.EV_SPD&&p.EV_SPE==q.EV_SPE;
+bool Same(PKM p,PKM q)=>p.Species==q.Species&&p.Form==q.Form&&p.ID32==q.ID32&&p.OriginalTrainerName==q.OriginalTrainerName&&p.OriginalTrainerGender==q.OriginalTrainerGender&&p.Language==q.Language&&p.Version==q.Version&&p.IsShiny==q.IsShiny&&p.IsEgg==q.IsEgg&&p.Ball==q.Ball&&p.Nature==q.Nature&&p.StatAlignment==q.StatAlignment&&p.CurrentLevel==q.CurrentLevel&&p.IV_HP==q.IV_HP&&p.IV_ATK==q.IV_ATK&&p.IV_DEF==q.IV_DEF&&p.IV_SPA==q.IV_SPA&&p.IV_SPD==q.IV_SPD&&p.IV_SPE==q.IV_SPE&&p.Gender==q.Gender&&p.AbilityNumber==q.AbilityNumber&&p.Ability==q.Ability&&p.HeldItem==q.HeldItem&&p.MetLevel==q.MetLevel&&p.Move1==q.Move1&&p.Move2==q.Move2&&p.Move3==q.Move3&&p.Move4==q.Move4&&p.EV_HP==q.EV_HP&&p.EV_ATK==q.EV_ATK&&p.EV_DEF==q.EV_DEF&&p.EV_SPA==q.EV_SPA&&p.EV_SPD==q.EV_SPD&&p.EV_SPE==q.EV_SPE;
 for(int i=0;i<s.SlotCount;i++){
  var p=s.GetBoxSlotAtIndex(i);if(p.Species==0)continue;if(!Valid(p))throw new IOException("Invalid baseline "+i);
  var enc=new LegalityAnalysis(p).EncounterOriginal;int before=Size(p),after=before;string status="UNSUPPORTED",reason="";
@@ -41,48 +42,51 @@ for(int i=0;i<s.SlotCount;i++){
  var ivs=new int[6];if(enc is MysteryGift mg)mg.GetIVs(ivs);
  zaRows.Add(new{slot=i,species=p.Species,form=p.Form,iv=IV(p),encounter=enc.GetType().Name,card=enc is MysteryGift m?m.CardID:0,template=enc.ToString(),giftIV=enc is MysteryGift?ivs:null,nativeTemplates=templates.Select(e=>new{type=e.GetType().Name,description=e.ToString(),fixedIV=e is IFixedIVSet v&&v.IVs.IsSpecified,level=e.LevelMin})});
  }
- if(true)status="AUDIT_ONLY";
- else if(before<0)status="UNSUPPORTED";
+
+ string constraint=enc switch{
+ EncounterStatic9 t when t.Size!=0=>$"FIXED_SCALE:{t.Size}",
+ EncounterStatic9a t when t.Size!=0=>$"FIXED_SCALE:{t.Size}",
+ EncounterGift9a t when t.Size!=0=>$"FIXED_SCALE:{t.Size}",
+ EncounterDist9 t when t.ScaleType==SizeType9.VALUE=>$"FIXED_SCALE:{t.Scale}",
+ EncounterMight9 t when t.ScaleType==SizeType9.VALUE=>$"FIXED_SCALE:{t.Scale}",
+ _=>""};
+ if(before<0)status="UNSUPPORTED";
  else if(before==255)status="ALREADY_MAX";
  else if(p.IsEgg||s.IsBoxSlotOverwriteProtected(i))status="PROTECTED";
  else if(enc is MysteryGift)status="PRESERVE_GIFT";
- else {
- var q=p.Clone();
- if(q is IScaledSize3 a)a.Scale=255;else if(q is IScaledSize z)z.HeightScalar=255;
- if(q is IScaledSizeValue v){v.ResetHeight();v.ResetWeight();}
- q.ResetPartyStats();if(q is PB7 pb)pb.ResetCalculatedValues();q.RefreshChecksum();
- var la=new LegalityAnalysis(q);
- if(!Same(p,q)||!Valid(q)||!Equals(enc,la.EncounterOriginal)){status="REJECTED";reason=la.Report();}
+ else if(constraint!=""){status="FIXED_TEMPLATE";reason=constraint;}
  else{
- var t=copy.Clone();t.SetBoxSlotAtIndex(q.Clone(),i,EntityImportSettings.Verbatim);var r=t.GetBoxSlotAtIndex(i);
- if(!Valid(r)||!Same(p,r)||Size(r)!=255||Digest(r)!=Digest(q)||!Equals(enc,new LegalityAnalysis(r).EncounterOriginal))throw new IOException("Size write "+i);
- copy=t;changes[i]=Digest(r);status="MAX_ACCEPTED";after=Size(r);
+ var direct=p.Clone();
+ if(direct is IScaledSize3 a)a.Scale=255;else if(direct is IScaledSize z)z.HeightScalar=255;
+ if(direct is IScaledSizeValue v){v.ResetHeight();v.ResetWeight();}
+ direct.ResetPartyStats();if(direct is PB7 pb)pb.ResetCalculatedValues();direct.RefreshChecksum();
+ var dl=new LegalityAnalysis(direct);
+ status=Valid(direct)&&Equals(enc,dl.EncounterOriginal)?"DIRECT_CANDIDATE_NOT_APPLIED":"RNG_OR_OTHER_CONSTRAINT";reason=dl.Report();
+ if(reason.Contains("Scale should be 127")){status="FIXED_TEMPLATE";reason="FIXED_SCALE:127";}
+ if(p is PA9 original && p.Species==658 && !original.IsAlpha && IV(p)==186 && enc is EncounterSlot9a wild){
+ var param=wild.GetParams(PersonalTable.ZA[p.Species,p.Form],false,false);
+ var oldSeedResult=wild.TryGetSeed(original,out ulong oldSeed);
+ bool baseline=oldSeedResult==SeedCorrelationResult.Success&&LumioseRNG.Verify(original,param,oldSeed);
+ bool directVerified=baseline&&LumioseRNG.Verify((PA9)direct,param,oldSeed);
+ var strict=EncounterCriteria.Unrestricted with{IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
+ int tries=0,maxHits=0,matching=0;ulong chosen=0;
+ foreach(ulong seed in seeds){
+ tries++;
+ var q=(PA9)original.Clone();
+ if(!LumioseRNG.GenerateData(q,param,strict,seed)||IV(q)!=186||q.Scale!=255)continue;
+ maxHits++;
+ q.StatAlignment=original.StatAlignment;q.HealPP();q.ResetPartyStats();q.RefreshChecksum();
+ if(!Same(original,q)||!LumioseRNG.Verify(q,param,seed)||!Valid(q)||!Equals(enc,new LegalityAnalysis(q).EncounterOriginal))continue;
+ matching++;
+ if(Enumerable.Range(0,s.SlotCount).Any(j=>j!=i&&s.GetBoxSlotAtIndex(j).Species!=0&&s.GetBoxSlotAtIndex(j).EncryptionConstant==q.EncryptionConstant&&s.GetBoxSlotAtIndex(j).PID==q.PID))continue;
+ var trial=copy.Clone();trial.SetBoxSlotAtIndex(q.Clone(),i,EntityImportSettings.Verbatim);var back=(PA9)trial.GetBoxSlotAtIndex(i);
+ if(!Same(original,back)||!Valid(back)||back.Scale!=255||Digest(back)!=Digest(q)||!LumioseRNG.Verify(back,param,seed)||!Equals(enc,new LegalityAnalysis(back).EncounterOriginal))continue;
+ copy=trial;changes[i]=Digest(back);status="STRICT_MAX_ACCEPTED";after=255;chosen=seed;break;
+ }
+ strictRows.Add(new{slot=i,species=p.Species,oldSeed=oldSeed.ToString(),oldSeedResult=oldSeedResult.ToString(),baselineVerified=baseline,directOldSeedVerified=directVerified,tries,maxHits,matching,chosen=chosen.ToString(),status});
  }
  }
  rows.Add(new{slot=i,species=p.Species,form=p.Form,encounter=enc.GetType().Name,before,after,status,reason});
- if(IV(p)<186){
- string hs="UNSUPPORTED",hr="";int oldflags=p is IHyperTrain h0?h0.HyperTrainFlags:0,newflags=oldflags;
- int min=p.Context is EntityContext.Gen9 or EntityContext.Gen9a?50:100;
- if(p.IsEgg||s.IsBoxSlotOverwriteProtected(i))hs="PROTECTED";
- else if(p is not IHyperTrain||p.Context==EntityContext.Gen8a)hs="UNSUPPORTED";
- else if(p.CurrentLevel<min)hs="LEVEL_TOO_LOW";
- else{
- var q=p.Clone();var h=(IHyperTrain)q;
- h.HT_HP=q.IV_HP<31;h.HT_ATK=q.IV_ATK<31;h.HT_DEF=q.IV_DEF<31;h.HT_SPA=q.IV_SPA<31;h.HT_SPD=q.IV_SPD<31;h.HT_SPE=q.IV_SPE<31;
- if(h.HyperTrainFlags==oldflags)hs="ALREADY_EQUIVALENT";
- else{
- if(q is ICombatPower cp)cp.ResetCP();q.ResetPartyStats();if(q is PB7 pb)pb.ResetCalculatedValues();q.RefreshChecksum();
- var la=new LegalityAnalysis(q);
- if(!Same(p,q)||!Valid(q)||!Equals(enc,la.EncounterOriginal)){hs="REJECTED";hr=la.Report();}
- else{
- var trial=copy.Clone();trial.SetBoxSlotAtIndex(q.Clone(),i,EntityImportSettings.Verbatim);var r=trial.GetBoxSlotAtIndex(i);
- if(!Valid(r)||!Same(p,r)||r is not IHyperTrain rh||rh.HyperTrainFlags!=h.HyperTrainFlags||Digest(r)!=Digest(q)||!Equals(enc,new LegalityAnalysis(r).EncounterOriginal))throw new IOException("HT write "+i);
- copy=trial;changes[i]=Digest(r);newflags=h.HyperTrainFlags;hs="TRAINED";
- }
- }
- }
- htRows.Add(new{slot=i,species=p.Species,form=p.Form,iv=IV(p),level=p.CurrentLevel,minLevel=min,oldflags,newflags,status=hs,reason=hr,encounter=enc.GetType().Name});
- }
 }
 if(false && s.Context==EntityContext.Gen9){
  var cards=EncounterEvent.GetAllEvents().OfType<WC9>().Where(g=>g.IsEntity&&Eligible(g)&&g.CardID is 1 or 1501&&g.Scale==29).ToArray();
@@ -101,10 +105,10 @@ if(false && s.Context==EntityContext.Gen9){
 }
 var data=changes.Count==0?raw:copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray(),input)??throw new IOException("Readback");
 if(!read.ChecksumsValid||!read.IsVersionValid()||read.OT!=s.OT||read.ID32!=s.ID32||read.Gender!=s.Gender||read.Language!=s.Language||read.Version!=s.Version)throw new IOException("Identity");
-for(int i=0;i<read.SlotCount;i++){var p=read.GetBoxSlotAtIndex(i);if(changes.TryGetValue(i,out var d)){if(Digest(p)!=d||!Valid(p))throw new IOException("Changed "+i);}else if(Digest(p)!=Digest(s.GetBoxSlotAtIndex(i)))throw new IOException("Unrelated "+i);}
+for(int i=0;i<read.SlotCount;i++){var p=read.GetBoxSlotAtIndex(i);if(changes.TryGetValue(i,out var d)){if(Digest(p)!=d||!Valid(p)||Size(p)!=255)throw new IOException("Changed "+i);}else if(Digest(p)!=Digest(s.GetBoxSlotAtIndex(i)))throw new IOException("Unrelated "+i);}
 if(!Enumerable.Range(0,s.PartyCount).Select(i=>Digest(s.GetPartySlotAtIndex(i))).SequenceEqual(Enumerable.Range(0,read.PartyCount).Select(i=>Digest(read.GetPartySlotAtIndex(i)))))throw new IOException("Party");
 if(!s.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).SequenceEqual(read.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count)))))throw new IOException("Bag");
 if(!raw.SequenceEqual(File.ReadAllBytes(input)))throw new IOException("Input changed");
 File.WriteAllBytes(Path.Combine(output,Path.GetFileName(input)),data);
-File.WriteAllText(Path.Combine(output,"hyper-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,sha256=Hash(data),rows,zaRows,cardRows,htRows},new JsonSerializerOptions{WriteIndented=true}));
+File.WriteAllText(Path.Combine(output,"strict-size-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,sha256=Hash(data),rows,zaRows,cardRows,strictRows},new JsonSerializerOptions{WriteIndented=true}));
 Console.WriteLine(JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,entries=rows.Count,za=zaRows.Count,cards=cardRows.Count}));
