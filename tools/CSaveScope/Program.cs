@@ -45,7 +45,7 @@ PKM? Search(ushort species,byte form,bool shiny,bool? alpha,PKM? old,out int tes
  var desired=old?.StatAlignment??Preferred(probe);
  var candidates=new List<(IEncounterTemplate enc,GameVersion origin)>();
  foreach(var v in origins){
- try{candidates.AddRange(EncounterMovesetGenerator.GenerateEncounters(probe,Trainer(v),Array.Empty<ushort>(),v).Where(e=>e.Context==s.Context&&e.Species==species&&e.Form==form&&e is not MysteryGift).Distinct().Select(e=>(e,v)));}catch{}
+ try{candidates.AddRange(EncounterMovesetGenerator.GenerateEncounters(probe,Trainer(v),Array.Empty<ushort>(),v).Where(e=>e.Context==s.Context&&e.Species==species&&e.Form==form&&e is not MysteryGift).OfType<IEncounterTemplate>().Distinct().Select(e=>(e,v)));}catch{}
  }
  if(old is not null){var e=new LegalityAnalysis(old).EncounterOriginal;if(e.Context==s.Context&&e is not MysteryGift)candidates.Insert(0,(e,old.Version));}
  foreach(var g in cards.Where(g=>g.Species==species&&g.Form==form)){try{if(Scope(g)){eventCards++;candidates.Add((g,s.Version));}}catch{}}
