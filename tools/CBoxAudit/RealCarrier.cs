@@ -7,7 +7,7 @@ internal static class RealCarrier
     static string Hash(byte[] b)=>Convert.ToHexString(SHA256.HashData(b));
     static byte[] Stored(PKM p){var b=new byte[p.SIZE_STORED];p.WriteDecryptedDataStored(b);return b;}
     static int IV(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
-    static bool Own(PKM p,SaveFile s)=>p.ID32==s.ID32&&p.OriginalTrainerName==s.OT&&p.OriginalTrainerGender==s.Gender&&p.Language==s.Language;
+    internal static bool Own(PKM p,SaveFile s)=>p.ID32==s.ID32&&p.OriginalTrainerName==s.OT&&p.OriginalTrainerGender==s.Gender&&p.Language==s.Language;
     static bool Valid(PKM p)=>p.ChecksumValid&&new LegalityAnalysis(p).Valid;
     public static SaveFile Load(string path)
     {
@@ -22,6 +22,34 @@ internal static class RealCarrier
         Console.WriteLine(JsonSerializer.Serialize(new {version=s.Version.ToString(),context=s.Context.ToString(),ot=s.OT,display_tid=s.DisplayTID,id32=s.ID32,gender=s.Gender,language=s.Language,checksums=s.ChecksumsValid,slots=s.SlotCount,occupied=slots.Count(i=>s.GetBoxSlotAtIndex(i).Species!=0),safe_empty=slots.Count(i=>s.GetBoxSlotAtIndex(i).Species==0&&!s.IsBoxSlotOverwriteProtected(i)),party=s.PartyCount,sha256=Hash(File.ReadAllBytes(path))}));
         return 0;
     }
+
+    internal static PKM? ReplayIdentity(PKM source,SaveFile save,out string status)
+    {
+        status="OWN_UNRESOLVED";
+        if(Own(source,save)){status="OWN_ALREADY";return source.Clone();}
+        if(source.Context is not (EntityContext.Gen8a or EntityContext.Gen9a)||source.Context!=save.Context||source is IHomeTrack {HasTracker:true})return null;
+        var enc=new LegalityAnalysis(source).EncounterOriginal;
+        if(enc is MysteryGift or IFixedTrainer {IsFixedTrainer:true})return null;
+        // Restrict fast replay to native wild encounter templates with a documented fake trainer PID rule.
+        if(enc is not (EncounterSlot8a or EncounterSlot9a))return null;
+        if(source.OriginalTrainerName!=save.OT||source.OriginalTrainerGender!=save.Gender||source.Language!=save.Language)return null;
+        uint old=source.PID;
+        var p=source.Clone();p.ID32=save.ID32;
+        var candidates=new HashSet<uint>{old,old^0x10000000u};
+        if(source.IsShiny)
+        {
+            foreach(uint xor in new[]{ShinyUtil.GetShinyXor(old,source.ID32),0u,1u})
+                candidates.Add(ShinyUtil.GetShinyPID(p.TID16,p.SID16,old,xor));
+        }
+        foreach(uint pid in candidates)
+        {
+            p.PID=pid;p.RefreshChecksum();
+            if(p.IsShiny!=source.IsShiny||!Own(p,save)||!Valid(p)||!Equals(enc,new LegalityAnalysis(p).EncounterOriginal))continue;
+            // Offline legality match is not proof of recovered RNG seed.
+            status="OWN_PID_RULE_LEGALITY";return p.Clone();
+        }
+        return null;
+    }
     public static PKM? Prepare(PKM source,SaveFile save,Nature desired,out string status)
     {
         status="OWN_UNRESOLVED";
@@ -34,7 +62,7 @@ internal static class RealCarrier
         var strict=crit with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
         PKM? best=null;
         foreach(var c in new[]{strict,strict with {Nature=Nature.Random},crit,crit with {Nature=Nature.Random}})
-        for(int attempt=0;attempt<(source.Context is EntityContext.Gen8a or EntityContext.Gen9a?16:8);attempt++)
+        for(int attempt=0;attempt<(source.Context is EntityContext.Gen8a or EntityContext.Gen9a?1:8);attempt++)
         {
             try
             {
