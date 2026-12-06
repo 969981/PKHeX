@@ -62,6 +62,9 @@ internal static class TargetRefine
               .OrderByDescending(e=>e.Species==s&&e.Form==f).ThenByDescending(e=>e is IFlawlessIVCount v?v.FlawlessIVCount:0)
               .GroupBy(e=>(e.GetType(),e.Species,e.Form,e.Shiny,e.LevelMin)).Select(x=>x.First()).Take(gaps?8:20).ToArray();
             PKM? best=null;int attempts=0;var reasons=new HashSet<string>();
+            using var trace=new StreamWriter(Path.Combine(output,$"trace-{s}-{f}.tsv"));
+            trace.WriteLine("Stage\tEncounter\tOriginSpecies\tOriginForm\tEntitySpecies\tEntityForm\tLevel\tMetLevel\tShiny\tResult");
+            void Trace(string stage,IEncounterTemplate e,PKM p,string result)=>trace.WriteLine($"{stage}\t{e.GetType().Name}\t{e.Species}\t{e.Form}\t{p.Species}\t{p.Form}\t{p.CurrentLevel}\t{p.MetLevel}\t{p.IsShiny}\t{result.Replace('\t',' ').Replace('\r',' ').Replace('\n',' ')}");
             foreach(bool want in old is not null?new[]{true}:new[]{true,false})
             {
                 if(best?.IsShiny==true)break;
@@ -75,6 +78,7 @@ internal static class TargetRefine
                         attempts++;trials++;
                         try{
                             var p=conv.ConvertToPKM(tr,c);
+                            if(special)Trace("ORIGIN",e,p,new LegalityAnalysis(p).Report());
                             if(p.IsEgg||p.GetType()!=save.PKMType||p.IsShiny!=want||Alpha(p)!=alpha||!(RealCarrier.Own(p,save)||special&&s is 670 or 801&&e is EncounterGift9a {IsFixedTrainer:true})){reasons.Add("GENERATION_MISMATCH");continue;}
                             if(p.Species!=s||p.Form!=f){
                                 p.Species=s;p.Form=f;p.CurrentLevel=100;
@@ -86,6 +90,7 @@ internal static class TargetRefine
                             if(p is PA8 la){la.ResetHeight();la.ResetWeight();}
                             if(special&&p is PA9 za){if(e is EncounterGift9a {IsFixedTrainer:true})za.UpdateHandler(tr);RepairZA(za);}
                             p.ResetPartyStats();p.RefreshChecksum();
+                            if(special)Trace("EVOLVED",e,p,new LegalityAnalysis(p).Report());
                             if(!Valid(p)||!Equals(e,new LegalityAnalysis(p).EncounterOriginal)){reasons.Add(new LegalityAnalysis(p).Report().Replace('\t',' ').Replace('\n',' ').Replace('\r',' '));continue;}
                             // Keep original level when lawful; otherwise use smallest tested lawful level.
                             int start=Math.Max(p.MetLevel,old?.CurrentLevel??p.MetLevel);
