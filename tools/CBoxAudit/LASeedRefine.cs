@@ -76,10 +76,13 @@ internal static class LASeedRefine
                         .OfType<EncounterSlot8a>().Where(e=>e.IsAlpha==alpha&&e.LevelMin<=old.CurrentLevel));
                 }
             }
-            var ordered=templates.Distinct().OrderByDescending(e=>e.FlawlessIVCount)
+            bool expanded=Environment.GetEnvironmentVariable("CBOX_LA_EXPANDED")=="1";
+            var ordered=templates.Distinct().OrderByDescending(e=>expanded&&Equals(e,enc))
+                .ThenByDescending(e=>expanded&&e.Species==old.Species&&e.Form==old.Form&&e.Type.ToString()=="Standard")
+                .ThenByDescending(e=>e.FlawlessIVCount)
                 .ThenByDescending(e=>e.Type.ToString()=="MassOutbreakRegular"?32:e.Type.ToString()=="MassOutbreakMassive"?19:7)
                 .ThenByDescending(e=>e.Species==old.Species&&e.Form==old.Form)
-                .GroupBy(e=>(e.Species,e.Form,e.Type,e.Gender,e.FlawlessIVCount)).Select(g=>g.First()).Take(4).ToArray();
+                .GroupBy(e=>expanded?(e.Species,e.Form,e.Type,e.Gender,e.FlawlessIVCount,e.Location,e.LevelMin,e.LevelMax):(e.Species,e.Form,e.Type,e.Gender,e.FlawlessIVCount,(ushort)0,(byte)0,(byte)0)).Select(g=>g.First()).Take(expanded?12:4).ToArray();
             if(ordered.Length==0){scopeSkipped++;log.WriteLine($"{slot}\t{old.Species}\t{old.Form}\t{old.IsShiny}\t{IV(old)}\t{old.IsShiny}\t{IV(old)}\tNO_WILD_TEMPLATE");continue;}
             void Reject(string stage,string reason,EncounterSlot8a e,ulong seed=0){rejectionCounts[stage]=rejectionCounts.GetValueOrDefault(stage)+1;if(rejectionCounts[stage]<=100)rejects.WriteLine($"{slot}\t{old.Species}\t{old.Form}\t{e.Species}\t{e.Form}\t{e.Location}\t{seed:X16}\t{stage}\t{reason.Replace('\t',' ').Replace('\r',' ').Replace('\n',' ')}");}
             PKM best=old;OverworldParam8a proofParam=default;ulong proofSeed=0;ushort proofLoc=0;
@@ -124,7 +127,17 @@ internal static class LASeedRefine
                             g.GV_HP=(byte)(10-GanbaruExtensions.GetBias(p.IV_HP));g.GV_ATK=(byte)(10-GanbaruExtensions.GetBias(p.IV_ATK));g.GV_DEF=(byte)(10-GanbaruExtensions.GetBias(p.IV_DEF));g.GV_SPA=(byte)(10-GanbaruExtensions.GetBias(p.IV_SPA));g.GV_SPD=(byte)(10-GanbaruExtensions.GetBias(p.IV_SPD));g.GV_SPE=(byte)(10-GanbaruExtensions.GetBias(p.IV_SPE));
                         }
                         p.CurrentLevel=old.CurrentLevel;p.ResetPartyStats();p.RefreshChecksum();
-                        if(!RealCarrier.Own(p,save)){Reject("OWN_ID","Trainer mismatch",e,entitySeed);continue;} var la=new LegalityAnalysis(p); if(!p.ChecksumValid||!la.Valid){Reject("LEGALITY",la.Report(),e,entitySeed);continue;} if(la.EncounterOriginal is not EncounterSlot8a matched||matched.IsAlpha!=alpha){Reject("ENCOUNTER","Not a matching native wild alpha scope",e,entitySeed);continue;}
+                        if(!RealCarrier.Own(p,save)){Reject("OWN_ID","Trainer mismatch",e,entitySeed);continue;} var la=new LegalityAnalysis(p);
+                        if(expanded&&!la.Valid){
+                            var q=(PA8)p.Clone();q.Move1=old.Move1;q.Move2=old.Move2;q.Move3=old.Move3;q.Move4=old.Move4;q.HealPP();q.ResetPartyStats();q.RefreshChecksum();
+                            var qa=new LegalityAnalysis(q);
+                            if(qa.Valid){p=q;la=qa;}
+                            else {
+                                q=(PA8)p.Clone();q.SetMoveset();q.HealPP();q.ResetPartyStats();q.RefreshChecksum();qa=new LegalityAnalysis(q);
+                                if(qa.Valid){p=q;la=qa;}
+                            }
+                        }
+                        if(!p.ChecksumValid||!la.Valid){Reject("LEGALITY",la.Report(),e,entitySeed);continue;} if(la.EncounterOriginal is not EncounterSlot8a matched||matched.IsAlpha!=alpha){Reject("ENCOUNTER","Not a matching native wild alpha scope",e,entitySeed);continue;}
                         var matchedType=matched.Type.ToString();
                         byte matchedRolls=(byte)(7+(matchedType=="MassOutbreakMassive"?12:matchedType=="MassOutbreakRegular"?25:0));
                         byte matchedRatio=matched.Gender switch {Gender.Male=>PersonalInfo.RatioMagicMale,Gender.Female=>PersonalInfo.RatioMagicFemale,_=>PersonalTable.LA[matched.Species,matched.Form].Gender};
