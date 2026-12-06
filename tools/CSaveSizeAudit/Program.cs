@@ -26,19 +26,19 @@ if(s is SAV8SWSH){
  foreach(var g in cards){
  var existing=Enumerable.Range(0,copy.SlotCount).FirstOrDefault(i=>Exact(copy.GetBoxSlotAtIndex(i),g),-1);
  if(existing>=0){rows.Add(new{hash=CardHash(g),item=g.HeldItem,status="EXISTING",slot=existing});continue;}
- PKM? best=null;int attempts=0;
+ PKM? best=null;int attempts=0;var failures=new List<object>();
  foreach(int lang in new[]{1,2,3,4,5,7,8,9,10}){
  if(best is not null)break;
  if(!g.CanBeAnyLanguage()&&!g.CanHaveLanguage(lang))continue;
  var tr=new SimpleTrainerInfo(s.Version){OT=s.OT,ID32=s.ID32,Gender=s.Gender,Language=lang};
  for(int a=0;a<128;a++){
- attempts++;var q=g.ConvertToPKM(tr,strict);q.RefreshChecksum();
- if(q.IVTotal!=186||!Exact(q,g)||!Valid(q)||ids.Contains((q.EncryptionConstant,q.PID)))continue;
+ attempts++;var q=g.ConvertToPKM(tr,strict);if(g.GetIsNicknamed(q.Language)){q.Nickname=g.GetNickname(q.Language);q.IsNicknamed=true;}q.RefreshChecksum();
+ if(q.IVTotal!=186||!Exact(q,g)||!Valid(q)||ids.Contains((q.EncryptionConstant,q.PID))){if(failures.Count<3)failures.Add(new{lang=q.Language,nickname=q.Nickname,isNicknamed=q.IsNicknamed,expected=g.GetNickname(q.Language),iv=q.IVTotal,exact=Exact(q,g),report=new LegalityAnalysis(q).Report()});continue;}
  if(new LegalityAnalysis(q).EncounterOriginal is not WC8 mg||mg.CardID!=g.CardID||mg.Species!=g.Species)continue;
  best=q;break;
  }
  }
- if(best is null){rows.Add(new{hash=CardHash(g),item=g.HeldItem,status="UNRESOLVED",attempts});continue;}
+ if(best is null){rows.Add(new{hash=CardHash(g),item=g.HeldItem,status="UNRESOLVED",attempts,failures});continue;}
  if(cursor>=slots.Length)throw new IOException("Capacity");
  int slot=slots[cursor++];var trial=copy.Clone();trial.SetBoxSlotAtIndex(best.Clone(),slot,EntityImportSettings.FromFlags(EntityImportFlags.Adapt|EntityImportFlags.Condition|EntityImportFlags.Checksum|EntityImportFlags.Dex));
  var back=trial.GetBoxSlotAtIndex(slot);
