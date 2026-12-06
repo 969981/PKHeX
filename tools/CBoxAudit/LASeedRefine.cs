@@ -9,6 +9,29 @@ internal static class LASeedRefine
     static string Hash(byte[] b)=>Convert.ToHexString(SHA256.HashData(b));
     static bool Valid(PKM p)=>p.ChecksumValid&&new LegalityAnalysis(p).Valid;
     static bool Better(PKM a,PKM b)=>a.IsShiny&&!b.IsShiny||a.IsShiny==b.IsShiny&&IV(a)>IV(b);
+    // Fast prefilter mirrors the native generator's random-shiny and IV draws.
+    // Final acceptance still uses the unmodified PKHeX generator and Verify.
+    static bool SeedPass(ulong seed,in OverworldParam8a param,bool wantShiny,bool wantSix)
+    {
+        if(param.Shiny!=Shiny.Random)return true;
+        var rng=new Xoroshiro128Plus(seed);
+        _=rng.NextInt();uint tid=(uint)rng.NextInt(),pid=(uint)rng.NextInt();
+        bool shiny=false;
+        for(int i=1;i<param.RollCount;i++){
+            shiny=ShinyUtil.GetShinyXor(pid,tid)<16;
+            if(shiny)break;
+            pid=(uint)rng.NextInt();
+        }
+        if(shiny!=wantShiny)return false;
+        if(!wantSix)return true;
+        int mask=0;
+        for(int i=0;i<param.FlawlessIVs;i++){
+            int k;do{k=(int)rng.NextInt(6);}while((mask&(1<<k))!=0);
+            mask|=1<<k;
+        }
+        for(int i=0;i<6;i++)if((mask&(1<<i))==0&&rng.NextInt(32)!=31)return false;
+        return true;
+    }
     public static int Run(string path,string output,bool alpha)
     {
         var bytes=File.ReadAllBytes(path);
@@ -22,7 +45,7 @@ internal static class LASeedRefine
         var inventory=save.Inventory.Pouches.SelectMany(x=>x.Items.Select(i=>(x.Type,i.Index,i.Count))).ToArray();
         int maxSeeds=int.TryParse(Environment.GetEnvironmentVariable("CBOX_LA_SEEDS"),out var ms)?Math.Clamp(ms,1000,20000000):(alpha?1500000:100000);
         using var seedlog=new StreamWriter(Path.Combine(output,"seed-proof.tsv"));seedlog.WriteLine("Slot\tSpecies\tForm\tAlpha\tShiny\tIVTotal\tEntitySeed\tRollCount\tFlawlessIVs\tGenderRatio\tEncounterLocation\tResult");
-        long tries=0;int shinyGain=0,sixGain=0,attempted=0,failed=0,scopeSkipped=0,seedProven=0;
+        long tries=0,fullGeneratorCalls=0;int evolutionGain=0,prefilterTests=0;int shinyGain=0,sixGain=0,attempted=0,failed=0,scopeSkipped=0,seedProven=0;
         int budget=int.TryParse(Environment.GetEnvironmentVariable("CBOX_LA_BUDGET"),out int limit)?limit:312;
         using var log=new StreamWriter(Path.Combine(output,"refine.tsv"));log.WriteLine("Slot\tSpecies\tForm\tBeforeShiny\tBeforeIV\tAfterShiny\tAfterIV\tStatus");
         foreach(var (slot,old) in prior)
@@ -40,13 +63,18 @@ internal static class LASeedRefine
             var templates=new List<EncounterSlot8a>();
             if(enc is EncounterSlot8a current&&current.IsAlpha==alpha)templates.Add(current);
             // Alternate exact native sources are needed when the original encounter is locked or static.
-            if(!alpha||templates.Count==0)
             {
-                var probe=save.BlankPKM;probe.Species=old.Species;probe.Form=old.Form;probe.CurrentLevel=100;probe.Gender=old.Gender;
-                templates.AddRange(EncounterMovesetGenerator.GenerateEncounters(probe,tr,Array.Empty<ushort>(),GameVersion.PLA)
-                    .OfType<EncounterSlot8a>().Where(e=>e.IsAlpha==alpha&&e.Species==old.Species&&e.Form==old.Form));
+                foreach(byte gender in new byte[]{0,1,2})
+                {
+                    var probe=save.BlankPKM;probe.Species=old.Species;probe.Form=old.Form;probe.CurrentLevel=old.CurrentLevel;probe.Gender=gender;
+                    templates.AddRange(EncounterMovesetGenerator.GenerateEncounters(probe,tr,Array.Empty<ushort>(),GameVersion.PLA)
+                        .OfType<EncounterSlot8a>().Where(e=>e.IsAlpha==alpha&&e.LevelMin<=old.CurrentLevel));
+                }
             }
-            var ordered=templates.Distinct().OrderByDescending(e=>e.FlawlessIVCount).ThenByDescending(e=>e.Type.ToString().Contains("Outbreak")).Take(3).ToArray();
+            var ordered=templates.Distinct().OrderByDescending(e=>e.FlawlessIVCount)
+                .ThenByDescending(e=>e.Type.ToString()=="MassOutbreakRegular"?32:e.Type.ToString()=="MassOutbreakMassive"?19:7)
+                .ThenByDescending(e=>e.Species==old.Species&&e.Form==old.Form)
+                .GroupBy(e=>(e.Species,e.Form,e.Type,e.Gender,e.FlawlessIVCount)).Select(g=>g.First()).Take(4).ToArray();
             if(ordered.Length==0){scopeSkipped++;log.WriteLine($"{slot}\t{old.Species}\t{old.Form}\t{old.IsShiny}\t{IV(old)}\t{old.IsShiny}\t{IV(old)}\tNO_WILD_TEMPLATE");continue;}
             PKM best=old;OverworldParam8a proofParam=default;ulong proofSeed=0;ushort proofLoc=0;
             foreach(var e in ordered)
@@ -54,18 +82,34 @@ internal static class LASeedRefine
                 try
                 {
                     PA8 p=Equals(e,enc)?(PA8)old.Clone():e.ConvertToPKM(tr,EncounterCriteria.Unrestricted);
-                    if(p.Species!=old.Species||p.Form!=old.Form||p.IsAlpha!=alpha||p.CurrentLevel>old.CurrentLevel)continue;
+                    if(p.IsAlpha!=alpha||p.CurrentLevel>old.CurrentLevel)continue;
+                    bool evolve=p.Species!=old.Species||p.Form!=old.Form;
+                    var origin=p.Clone();
                     var type=e.Type.ToString();byte rolls=(byte)(7+(type=="MassOutbreakMassive"?12:type=="MassOutbreakRegular"?25:0));
                     byte ratio=e.Gender switch {Gender.Male=>PersonalInfo.RatioMagicMale,Gender.Female=>PersonalInfo.RatioMagicFemale,_=>PersonalTable.LA[e.Species,e.Form].Gender};
                     var param=new OverworldParam8a(alpha,ratio,e.FlawlessIVCount,rolls,e.Shiny);
                     // Generate actual entity seeds from a deterministic stream; no direct IV/PID assignment.
                     var stream=new Xoroshiro128Plus(Util.Rand.Rand64());
+                    // Deterministic equivalence sample for the prefilter before using it.
+                    var tester=new Xoroshiro128Plus(0x18273645UL);
+                    for(int ti=0;ti<64;ti++){ulong ss=tester.Next();var tmp=(PA8)origin.Clone();bool expected=Overworld8aRNG.TryApplyFromSeed(tmp,criteria,param,ss);bool actual=SeedPass(ss,param,criteria.Shiny!=Shiny.Never,alpha);if(param.Shiny==Shiny.Random&&expected!=actual)throw new InvalidOperationException("Prefilter mismatch");prefilterTests++;}
                     int cap=maxSeeds/ordered.Length;
                     for(int j=0;j<cap;j++)
                     {
                         ulong entitySeed=stream.Next();
                         tries++;
+                        if(!SeedPass(entitySeed,param,criteria.Shiny!=Shiny.Never,alpha))continue;
+                        fullGeneratorCalls++;
+                        p=(PA8)origin.Clone();
                         if(!Overworld8aRNG.TryApplyFromSeed(p,criteria,param,entitySeed))continue;
+                        if(!Overworld8aRNG.Verify(p,entitySeed,param))continue;
+                        if(evolve){
+                            p.Species=old.Species;p.Form=old.Form;p.CurrentLevel=old.CurrentLevel;
+                            p.Nickname=SpeciesName.GetSpeciesNameGeneration(p.Species,p.Language,p.Generation);p.IsNicknamed=false;
+                            p.RefreshAbility(p.AbilityNumber==4?2:p.AbilityNumber==2?1:0);
+                            if(p is IFormArgument fa&&old is IFormArgument sa)fa.FormArgument=sa.FormArgument;
+                            p.ResetHeight();p.ResetWeight();p.SetMoveset();p.HealPP();
+                        }
                         if(!Better(p,old)||usedSeeds.Contains(entitySeed)||alpha&&(p.IsShiny!=old.IsShiny||IV(p)!=186)||!alpha&&!p.IsShiny)continue;
                         p.Scale=p.HeightScalar;p.StatAlignment=old.StatAlignment;
                         if(p is IGanbaru g)
@@ -74,11 +118,11 @@ internal static class LASeedRefine
                         }
                         p.CurrentLevel=old.CurrentLevel;p.ResetPartyStats();p.RefreshChecksum();
                         if(!RealCarrier.Own(p,save)||!Valid(p)||!Equals(e,new LegalityAnalysis(p).EncounterOriginal)||!Overworld8aRNG.Verify(p,entitySeed,param))continue;
-                        best=p.Clone();proofParam=param;proofSeed=entitySeed;proofLoc=e.Location;break;
+                        best=p.Clone();proofParam=param;proofSeed=entitySeed;proofLoc=e.Location;if(evolve)evolutionGain++;break;
                     }
                     if(!ReferenceEquals(best,old))break;
                 }
-                catch(Exception){}
+                catch(Exception ex){if(ex is InvalidOperationException && ex.Message=="Prefilter mismatch")throw;}
             }
             if(ReferenceEquals(best,old)){failed++;log.WriteLine($"{slot}\t{old.Species}\t{old.Form}\t{old.IsShiny}\t{IV(old)}\t{old.IsShiny}\t{IV(old)}\tNO_IMPROVEMENT");continue;}
             var scratch=copy.Clone();
@@ -106,7 +150,7 @@ internal static class LASeedRefine
         if(!read.Inventory.Pouches.SelectMany(x=>x.Items.Select(i=>(x.Type,i.Index,i.Count))).SequenceEqual(inventory))throw new IOException("Inventory changed");
         if(!File.ReadAllBytes(path).SequenceEqual(bytes))throw new IOException("Original modified");
         File.WriteAllBytes(Path.Combine(output,"main"),data);
-        var summary=new {alpha,maxSeeds,attempted,tries,changed=changed.Count,shinyGain,sixGain,failed,scopeSkipped,seedProven,occupied=final.Count,shiny=final.Count(p=>p.IsShiny),true6v=final.Count(p=>IV(p)==186),shiny6v=final.Count(p=>p.IsShiny&&IV(p)==186),readback=final.Count,original_unchanged=true,limitation="Bounded wild entity-seed generation verified by Overworld8aRNG.Verify before and after serialized save readback. Assumes achievable max dex/charm rolls. Does not prove group/slot/alpha-move seed or current playthrough progress. Shiny priority may reduce IV on newly shiny non-alpha. No complete lock/dex claim."};
+        var summary=new {alpha,maxSeeds,attempted,tries,fullGeneratorCalls,prefilterTests,evolutionGain,changed=changed.Count,shinyGain,sixGain,failed,scopeSkipped,seedProven,occupied=final.Count,shiny=final.Count(p=>p.IsShiny),true6v=final.Count(p=>IV(p)==186),shiny6v=final.Count(p=>p.IsShiny&&IV(p)==186),readback=final.Count,original_unchanged=true,limitation="Bounded wild entity-seed generation verified by Overworld8aRNG.Verify before and after serialized save readback. Assumes achievable max dex/charm rolls. Does not prove group/slot/alpha-move seed or current playthrough progress. Shiny priority may reduce IV on newly shiny non-alpha. No complete lock/dex claim."};
         var json=JsonSerializer.Serialize(summary,new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 }
