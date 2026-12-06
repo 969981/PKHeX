@@ -23,10 +23,11 @@ internal static class QualityAudit
         var b2=new byte[q.SIZE_PARTY];q.WriteDecryptedDataParty(b2);
         return b.SequenceEqual(b2);
     }
-    public static int Run(string game,string input,string output)
+    public static int Run(string game,string input,string output,string? template=null)
     {
         var v=Enum.Parse<GameVersion>(game);
-        var save=BlankSaveFile.Get(v,"CBOX",LanguageID.English);
+        var save=template is null?BlankSaveFile.Get(v,"CBOX",LanguageID.English):RealCarrier.Load(template);
+        if(save.Version!=v)throw new IOException("Carrier version mismatch");
         EncounterEvent.RefreshMGDB();
         Directory.CreateDirectory(output);
         var targets=new HashSet<(ushort,byte)>();
@@ -38,7 +39,7 @@ internal static class QualityAudit
         }
         var pool=new Dictionary<(ushort,byte),List<PKM>>();
         int files=0,invalid=0,shiny=0,normal=0,missing=0,six=0,shiny6=0,selectedValid=0,modified=0,fixedSources=0;
-        var selection=new List<PKM>();int preferredNative=0,preferredEffective=0,moveSlots=0,otMemoryPresent=0,htMemoryPresent=0,heldItemPresent=0;
+        var selection=new List<PKM>(); int ownRejected=0,ownMatched=0,ownRegenerated=0,ownFixed=0;int preferredNative=0,preferredEffective=0,moveSlots=0,otMemoryPresent=0,htMemoryPresent=0,heldItemPresent=0;
         var diagnostic=new Dictionary<string,int>(); int form_trials=0,form_added_shiny=0,form_added_normal=0,alcremie_variants=0;
         var attempted=new Dictionary<string,int>();var accepted=new Dictionary<string,int>();var rejected=new Dictionary<string,int>();
         void Count(Dictionary<string,int> d,string key)=>d[key]=d.GetValueOrDefault(key)+1;
@@ -90,6 +91,14 @@ internal static class QualityAudit
         {
             if(!pool.TryGetValue(k,out var a)){missing++;log.WriteLine($"{k.Item1}\t{k.Item2}\tMISSING");continue;}
             var p=a.OrderByDescending(x=>x.IsShiny).ThenByDescending(IV).ThenByDescending(x=>x.Nature==Preferred(x)).ThenBy(x=>x.CurrentLevel).ThenByDescending(x=>x.Version==v).First().Clone();
+            if(template is not null)
+            {
+                var prepared=RealCarrier.Prepare(p,save,Preferred(p),out var status);
+                if(prepared is null){ownRejected++;missing++;log.WriteLine($"{k.Item1}\t{k.Item2}\tOWN_ID_UNRESOLVED");continue;}
+                p=prepared;
+                if(status=="OWN_ALREADY")ownMatched++;else if(status=="OWN_REGENERATED")ownRegenerated++;else ownFixed++;
+            }
+
             if(p.IsShiny){shiny++;if(IV(p)==186)shiny6++;}else normal++;
             if(IV(p)==186)six++;
             var before=p.Clone();var enc=new LegalityAnalysis(p).EncounterOriginal;
@@ -169,8 +178,8 @@ internal static class QualityAudit
             log.WriteLine(string.Join("\t",new object[]{k.Item1,k.Item2,p.IsShiny?"SHINY":"NORMAL_LOCK_UNPROVEN",IV(p),p.CurrentLevel,p.Version,p.Nature,$"{p.Move1},{p.Move2},{p.Move3},{p.Move4}",$"{p.RelearnMove1},{p.RelearnMove2},{p.RelearnMove3},{p.RelearnMove4}",EV(p),av,gv,Read(p,"DynamaxLevel"),Read(p,"CanGigantamax"),Read(p,"TeraType"),p.HeldItem,Read(p,"OriginalTrainerMemory"),Read(p,"HandlingTrainerMemory"),string.Join(",",ok),string.Join(",",bad)}));
         }
         if(shiny+normal+missing!=targets.Count)throw new InvalidOperationException("Target count invariant");
-        var packing=PackSmoke(save,selection,output);
-        var json=JsonSerializer.Serialize(new {game,packing,targets=targets.Count,files,invalid,shiny,normal_only_unproven=normal,missing,selected_true6v=six,selected_shiny_true6v=shiny6,selected_valid_readback=selectedValid,selected_with_accepted_edits=modified,fixed_sources_preserved=fixedSources,preferredNative,preferredEffective,moveSlots,otMemoryPresent,htMemoryPresent,heldItemPresent,form_trials,form_added_shiny,form_added_normal,alcremie_variants,attempted,accepted,rejected,diagnostic,final_ready=false,limitation="Merged real historical and neutral proof candidate files. Trial edits in memory only, no PKM export; accepted edits not necessarily changes or optimal competitive sets. No lock proof, no full gender/argument completeness; Alcremie decoration probes counted separately, no actual customer save writes. Source OT identity not changed."},new JsonSerializerOptions{WriteIndented=true});
+        var packing=template is null?PackSmoke(save,selection,output):RealCarrier.Pack(template,save,selection,output);
+        var json=JsonSerializer.Serialize(new {game,packing,targets=targets.Count,files,invalid,shiny,normal_only_unproven=normal,missing,selected_true6v=six,selected_shiny_true6v=shiny6,selected_valid_readback=selectedValid,selected_with_accepted_edits=modified,fixed_sources_preserved=fixedSources,ownRejected,ownMatched,ownRegenerated,ownFixed,preferredNative,preferredEffective,moveSlots,otMemoryPresent,htMemoryPresent,heldItemPresent,form_trials,form_added_shiny,form_added_normal,alcremie_variants,attempted,accepted,rejected,diagnostic,final_ready=false,limitation="Merged real historical and neutral proof candidate files. Trial edits in memory only, no PKM export; accepted edits not necessarily changes or optimal competitive sets. No lock proof, no full gender/argument completeness; Alcremie decoration probes counted separately, no actual customer save writes. Source OT identity not changed."},new JsonSerializerOptions{WriteIndented=true});
         File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 
