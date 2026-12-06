@@ -122,8 +122,13 @@ internal static class LASeedRefine
                             g.GV_HP=(byte)(10-GanbaruExtensions.GetBias(p.IV_HP));g.GV_ATK=(byte)(10-GanbaruExtensions.GetBias(p.IV_ATK));g.GV_DEF=(byte)(10-GanbaruExtensions.GetBias(p.IV_DEF));g.GV_SPA=(byte)(10-GanbaruExtensions.GetBias(p.IV_SPA));g.GV_SPD=(byte)(10-GanbaruExtensions.GetBias(p.IV_SPD));g.GV_SPE=(byte)(10-GanbaruExtensions.GetBias(p.IV_SPE));
                         }
                         p.CurrentLevel=old.CurrentLevel;p.ResetPartyStats();p.RefreshChecksum();
-                        if(!RealCarrier.Own(p,save)){Reject("OWN_ID","Trainer mismatch",e,entitySeed);continue;} var la=new LegalityAnalysis(p); if(!p.ChecksumValid||!la.Valid){Reject("LEGALITY",la.Report(),e,entitySeed);continue;} if(!Equals(e,la.EncounterOriginal)){Reject("ENCOUNTER",$"Expected {e.GetType().Name} {e.Species}/{e.Form}; matched {la.EncounterOriginal.GetType().Name} {la.EncounterOriginal.Species}/{la.EncounterOriginal.Form}",e,entitySeed);continue;} if(!Overworld8aRNG.Verify(p,entitySeed,param)){Reject("VERIFY_AFTER","Native verification failed after evolution",e,entitySeed);continue;}
-                        best=p.Clone();proofParam=param;proofSeed=entitySeed;proofLoc=e.Location;if(evolve)evolutionGain++;break;
+                        if(!RealCarrier.Own(p,save)){Reject("OWN_ID","Trainer mismatch",e,entitySeed);continue;} var la=new LegalityAnalysis(p); if(!p.ChecksumValid||!la.Valid){Reject("LEGALITY",la.Report(),e,entitySeed);continue;} if(la.EncounterOriginal is not EncounterSlot8a matched||matched.IsAlpha!=alpha){Reject("ENCOUNTER","Not a matching native wild alpha scope",e,entitySeed);continue;}
+                        var matchedType=matched.Type.ToString();
+                        byte matchedRolls=(byte)(7+(matchedType=="MassOutbreakMassive"?12:matchedType=="MassOutbreakRegular"?25:0));
+                        byte matchedRatio=matched.Gender switch {Gender.Male=>PersonalInfo.RatioMagicMale,Gender.Female=>PersonalInfo.RatioMagicFemale,_=>PersonalTable.LA[matched.Species,matched.Form].Gender};
+                        var matchedParam=new OverworldParam8a(alpha,matchedRatio,matched.FlawlessIVCount,matchedRolls,matched.Shiny);
+                        if(!Overworld8aRNG.Verify(p,entitySeed,param)||!Overworld8aRNG.Verify(p,entitySeed,matchedParam)){Reject("MATCHED_SEED_VERIFY",$"Original {e.Species}/{e.Form}/{e.Type}; matched {matched.Species}/{matched.Form}/{matched.Type}",e,entitySeed);continue;}
+                        best=p.Clone();proofParam=matchedParam;proofSeed=entitySeed;proofLoc=matched.Location;if(evolve)evolutionGain++;break;
                     }
                     if(!ReferenceEquals(best,old))break;
                 }
