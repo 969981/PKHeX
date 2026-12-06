@@ -65,10 +65,10 @@ for(int i=0;i<s.SlotCount;i++){
  if(reason.Contains("Scale should be 127")){status="FIXED_TEMPLATE";reason="FIXED_SCALE:127";}
 
 
- bool target=(p is PK8&&enc is EncounterStatic8&&p.Species is 638 or 639 or 640 or 647)||(p is PB8&&enc is EncounterStatic8b {IsRoaming:true})||(p is PA9&&enc is EncounterGift9a&&p.Species is 1 or 4 or 7);
+ bool target=s.Version==GameVersion.SH && p is PK8 && enc is EncounterStatic8 && p.Species==647;
  if(target&&IV(p)==186&&!p.IsShiny){
  var strict=EncounterCriteria.Unrestricted with{IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
- int tries=0,maxHits=0,matching=0;ulong chosen=0;int bestWeight=-1;PKM? best=null;
+ int tries=0,maxHits=0,matching=0;ulong chosen=0;int bestWeight=-1,bestHeight=Size(p);PKM? best=null;
  bool Verify(PKM q,ulong seed)=>enc switch{
  EncounterStatic8 t=>Overworld8RNG.ValidateOverworldEncounter(q,(uint)seed,t.Shiny==Shiny.Random?Shiny.FixedValue:t.Shiny,t.FlawlessIVCount)&&t.IsOverworldCorrelationCorrect(q),
  EncounterStatic8b t=>Roaming8bRNG.ValidateRoamingEncounter(q,t.Shiny==Shiny.Random?Shiny.FixedValue:t.Shiny,t.FlawlessIVCount)&&t.IsStaticCorrelationCorrect(q),
@@ -96,22 +96,22 @@ for(int i=0;i<s.SlotCount;i++){
  }else if(q is PA9 c&&enc is EncounterGift9a st3){
  ok=LumioseRNG.GenerateData(c,st3.GetParams(PersonalTable.ZA[st3.Species,st3.Form]),strict,seed);
  }
- if(!ok||IV(q)!=186||Size(q)!=255||q.IsShiny)continue;
+ if(!ok||IV(q)!=186||Size(q)<253||q.IsShiny)continue;
  maxHits++;q.StatAlignment=p.StatAlignment;
  if(!Same(p,q)||!Verify(q,seed))continue;
  matching++;
  int weight=q is IScaledSize w?w.WeightScalar:0;
- if(weight<=bestWeight)continue;
+ int height=Size(q);if(height<bestHeight||(height==bestHeight&&weight<=bestWeight))continue;
  if(Enumerable.Range(0,copy.SlotCount).Any(j=>j!=i&&copy.GetBoxSlotAtIndex(j).Species!=0&&copy.GetBoxSlotAtIndex(j).EncryptionConstant==q.EncryptionConstant&&copy.GetBoxSlotAtIndex(j).PID==q.PID))continue;
  if(q is IScaledSizeValue qsize){qsize.ResetHeight();qsize.ResetWeight();}
  q.HealPP();q.ResetPartyStats();q.RefreshChecksum();
  if(!Valid(q)||!Equals(enc,new LegalityAnalysis(q).EncounterOriginal))continue;
- best=q;bestWeight=weight;chosen=seed;
+ best=q;bestWeight=weight;bestHeight=height;chosen=seed;
  }
  if(best is not null){
  var trial=copy.Clone();trial.SetBoxSlotAtIndex(best.Clone(),i,EntityImportSettings.Verbatim);var back=trial.GetBoxSlotAtIndex(i);
- if(!Same(p,back)||!Valid(back)||Size(back)!=255||Digest(back)!=Digest(best)||!Verify(back,chosen)||!Equals(enc,new LegalityAnalysis(back).EncounterOriginal))throw new IOException("Static write "+i);
- copy=trial;changes[i]=Digest(back);status="STRICT_MAX_ACCEPTED";after=255;
+ if(!Same(p,back)||!Valid(back)||Size(back)!=bestHeight||Digest(back)!=Digest(best)||!Verify(back,chosen)||!Equals(enc,new LegalityAnalysis(back).EncounterOriginal))throw new IOException("Static write "+i);
+ copy=trial;changes[i]=Digest(back);status="STRICT_NEAR_MAX_ACCEPTED";after=bestHeight;
  }
  strictRows.Add(new{slot=i,species=p.Species,nature=p.Nature.ToString(),oldSeed=oldSeed.ToString(),baselineVerified=baseline,tries,maxHits,matching,chosen=chosen.ToString(),oldWeight=p is IScaledSize ow?ow.WeightScalar:-1,newWeight=bestWeight,status});
  }
@@ -136,10 +136,10 @@ if(false && s.Context==EntityContext.Gen9){
 }
 var data=changes.Count==0?raw:copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray(),input)??throw new IOException("Readback");
 if(!read.ChecksumsValid||!read.IsVersionValid()||read.OT!=s.OT||read.ID32!=s.ID32||read.Gender!=s.Gender||read.Language!=s.Language||read.Version!=s.Version)throw new IOException("Identity");
-for(int i=0;i<read.SlotCount;i++){var p=read.GetBoxSlotAtIndex(i);if(changes.TryGetValue(i,out var d)){if(Digest(p)!=d||!Valid(p)||Size(p)!=255)throw new IOException("Changed "+i);}else if(Digest(p)!=Digest(s.GetBoxSlotAtIndex(i)))throw new IOException("Unrelated "+i);}
+for(int i=0;i<read.SlotCount;i++){var p=read.GetBoxSlotAtIndex(i);if(changes.TryGetValue(i,out var d)){if(Digest(p)!=d||!Valid(p)||Size(p)<253)throw new IOException("Changed "+i);}else if(Digest(p)!=Digest(s.GetBoxSlotAtIndex(i)))throw new IOException("Unrelated "+i);}
 if(!Enumerable.Range(0,s.PartyCount).Select(i=>Digest(s.GetPartySlotAtIndex(i))).SequenceEqual(Enumerable.Range(0,read.PartyCount).Select(i=>Digest(read.GetPartySlotAtIndex(i)))))throw new IOException("Party");
 if(!s.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).SequenceEqual(read.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count)))))throw new IOException("Bag");
 if(!raw.SequenceEqual(File.ReadAllBytes(input)))throw new IOException("Input changed");
 File.WriteAllBytes(Path.Combine(output,Path.GetFileName(input)),data);
-File.WriteAllText(Path.Combine(output,"static-size-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,sha256=Hash(data),rows,zaRows,cardRows,strictRows},new JsonSerializerOptions{WriteIndented=true}));
+File.WriteAllText(Path.Combine(output,"near-max-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,sha256=Hash(data),rows,zaRows,cardRows,strictRows},new JsonSerializerOptions{WriteIndented=true}));
 Console.WriteLine(JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,entries=rows.Count,za=zaRows.Count,cards=cardRows.Count}));
