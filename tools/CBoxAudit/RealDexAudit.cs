@@ -53,7 +53,9 @@ internal static class RealDexAudit
                 }
             }else if(save is SAV8SWSH sw){
                 if(!sw.Zukan.GetEntry(p.Species,out _)){outside++;status="OUTSIDE_DEX_INDEX";}
-                else{formChecked++;bool ok=sw.Zukan.GetSeenRegion(p.Species,p.Form,(p.Gender==1?1:0)+(p.IsShiny?2:0));if(ok)formPass++;if(p.IsShiny){shinyChecked++;if(ok)shinyPass++;}status=ok?"FORM_REGION_SEEN":"FORM_REGION_MISSING";}
+                else{formChecked++;byte dexForm=p.Form;
+                    if(p.Species==(ushort)Species.Alcremie&&p is IFormArgument arg)dexForm=checked((byte)(7*p.Form+arg.FormArgument));
+                    bool ok=sw.Zukan.GetSeenRegion(p.Species,dexForm,(p.Gender==1?1:0)+(p.IsShiny?2:0));if(ok)formPass++;if(p.IsShiny){shinyChecked++;if(ok)shinyPass++;}status=ok?"FORM_REGION_SEEN":"FORM_REGION_MISSING";}
             }
             log.WriteLine($"{i}\t{p.Species}\t{p.Form}\t{p.Gender}\t{p.IsShiny}\t{a}\t{valid}\t{s}\t{c}\t{status}");
         }
