@@ -2,6 +2,7 @@ using PKHeX.Core;
 using System.Text.Json;
 using System.Security.Cryptography;
 
+if(args.Length == 4 && args[0] == "held-item-refine") return HeldItemRefine.Run(args[1],args[2],args[3]);
 if(args.Length == 3 && args[0] == "la-static-refine") return LAStaticRefine.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "za-special") return TargetRefine.Run(args[1],args[2],false,true,true);
 if(args.Length == 4 && args[0] == "za-gaps") return TargetRefine.Run(args[1],args[2],bool.Parse(args[3]),true);
