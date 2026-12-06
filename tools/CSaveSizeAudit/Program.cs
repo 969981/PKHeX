@@ -66,7 +66,7 @@ if(s.Context==EntityContext.Gen9){
  var attempts=new List<object>();
  foreach(int lang in new[]{s.Language,(int)LanguageID.Japanese,(int)LanguageID.English}.Distinct()){
  var tr=new SimpleTrainerInfo(s.Version){OT=s.OT,ID32=s.ID32,Gender=s.Gender,Language=lang};
- var p=g.ConvertToPKM(tr);
+ var p=(PK9)g.ConvertToPKM(tr);
  var before=p.Scale;var date=p.MetDate;
  p.Scale=(byte)g.Scale;p.RefreshChecksum();
  var la=new LegalityAnalysis(p);
