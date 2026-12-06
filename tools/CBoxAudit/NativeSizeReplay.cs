@@ -29,6 +29,7 @@ internal static class NativeSizeReplay
         }else if(generated is PA9 za&&p is PA9 z&&e is EncounterSlot9a or EncounterStatic9a or EncounterGift9a){
             var param=ZA(e,old.IsShiny);correlation=param.Correlation.ToString();
             success=LumioseRNG.GenerateData(za,param,c,seed)&&za.Scale==255;
+            if(success&&za.AbilityNumber==z.AbilityNumber)za.Ability=z.Ability;
             if(success){z.PID=za.PID;z.EncryptionConstant=za.EncryptionConstant;z.Nature=za.Nature;z.Scale=za.Scale;}
         }else{reason="Unsupported";return false;}
         if(!success||generated.IVTotal!=186||generated.IsShiny!=old.IsShiny||generated.Gender!=old.Gender||generated.Ability!=old.Ability||generated.AbilityNumber!=old.AbilityNumber){reason="Native generation or preservation mismatch";return false;}
