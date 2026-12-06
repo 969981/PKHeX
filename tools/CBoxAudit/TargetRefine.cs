@@ -8,7 +8,7 @@ internal static class TargetRefine
     static bool Valid(PKM p)=>p.ChecksumValid&&new LegalityAnalysis(p).Valid;
     static bool Alpha(PKM p)=>p is IAlphaReadOnly {IsAlpha:true};
     static int Compare(PKM a,PKM b)=>(a.IsShiny,IV(a)).CompareTo((b.IsShiny,IV(b)));
-    public static int Run(string path,string output,bool alpha)
+    public static int Run(string path,string output,bool alpha,bool gaps=false)
     {
         var bytes=File.ReadAllBytes(path);var save=RealCarrier.Load(path);
         if(save.Version is not (GameVersion.PLA or GameVersion.ZA))throw new IOException("LA/ZA only");
@@ -24,14 +24,21 @@ internal static class TargetRefine
             foreach(ushort s in new ushort[]{94,267,269,282,400,432,434})targets.Add((s,0));
             for(ushort s=1;s<=save.MaxSpeciesID;s++)if(save.Personal.IsSpeciesInGame(s))
                 for(byte f=0;f<save.Personal[s].FormCount;f++)if(save.Personal.IsPresentInGame(s,f)&&!FormInfo.IsLordForm(s,f,save.Context)&&!FormInfo.IsBattleOnlyForm(s,f,save.Generation)&&!FormInfo.IsFusedForm(s,f,save.Generation)&&!present.ContainsKey((s,f)))targets.Add((s,f));
+        }else if(save.Version==GameVersion.ZA&&gaps){
+            for(ushort s=1;s<=save.MaxSpeciesID;s++)if(save.Personal.IsSpeciesInGame(s))
+                for(byte f=0;f<save.Personal[s].FormCount;f++)if(save.Personal.IsPresentInGame(s,f)&&!FormInfo.IsLordForm(s,f,save.Context)&&!FormInfo.IsBattleOnlyForm(s,f,save.Generation)&&!FormInfo.IsFusedForm(s,f,save.Generation)&&!present.ContainsKey((s,f)))targets.Add((s,f));
+            if(!alpha)targets.AddRange(present.Where(x=>!prior[x.Value].IsShiny).Select(x=>x.Key));
         }else if(save.Version==GameVersion.ZA&&alpha)targets.AddRange(present.Where(x=>IV(prior[x.Value])!=186).Select(x=>x.Key));
         else throw new IOException("Unsupported refinement mode");
         int trials=0,added=0,shinyGain=0,sixGain=0,fail=0;
         using var log=new StreamWriter(Path.Combine(output,"targets.tsv"));
         log.WriteLine("Species\tForm\tPriorShiny\tPriorIV\tTemplates\tAttempts\tResult\tNewShiny\tNewIV\tLevel\tOriginType\tReason");
         var tr=new SimpleTrainerInfo(save.Version){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
-        foreach(var (s,f) in targets.Distinct())
+        int budget=int.TryParse(Environment.GetEnvironmentVariable("CBOX_ZA_GAP_BUDGET"),out var lim)?Math.Clamp(lim,1,490):490;
+        int processed=0;
+        foreach(var (s,f) in targets.Distinct().Take(budget))
         {
+            processed++;
             bool exists=present.TryGetValue((s,f),out int slot);PKM? old=exists?prior[slot]:null;
             if(exists&&save.IsBoxSlotOverwriteProtected(slot))continue;
             var encs=new[]{(byte)0,(byte)1,(byte)2}.SelectMany(g=>{
@@ -39,7 +46,7 @@ internal static class TargetRefine
                 return EncounterMovesetGenerator.GenerateEncounters(q,tr,Array.Empty<ushort>(),save.Version).ToArray();
             }).Where(e=>e.Context==save.Context&&e is not MysteryGift && e is not IFixedTrainer {IsFixedTrainer:true} && (e is IAlphaReadOnly a?a.IsAlpha==alpha:!alpha)).Distinct()
               .OrderByDescending(e=>e.Species==s&&e.Form==f).ThenByDescending(e=>e is IFlawlessIVCount v?v.FlawlessIVCount:0)
-              .GroupBy(e=>(e.GetType(),e.Species,e.Form,e.Shiny,e.LevelMin)).Select(x=>x.First()).Take(20).ToArray();
+              .GroupBy(e=>(e.GetType(),e.Species,e.Form,e.Shiny,e.LevelMin)).Select(x=>x.First()).Take(gaps?8:20).ToArray();
             PKM? best=null;int attempts=0;var reasons=new HashSet<string>();
             foreach(bool want in old is not null?new[]{true}:new[]{true,false})
             {
@@ -49,7 +56,7 @@ internal static class TargetRefine
                     if(e is not IEncounterConvertible conv)continue;
                     var crit=EncounterCriteria.Unrestricted with {Shiny=want?Shiny.Always:Shiny.Never};
                     var strict=crit with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
-                    foreach(var c in save.Version==GameVersion.ZA?new[]{strict}:new[]{crit})
+                    foreach(var c in save.Version==GameVersion.ZA&&!gaps?new[]{strict}:new[]{crit})
                     {
                         attempts++;trials++;
                         try{
@@ -76,12 +83,12 @@ internal static class TargetRefine
                                 gg.GV_HP=(byte)(10-GanbaruExtensions.GetBias(q.IV_HP));gg.GV_ATK=(byte)(10-GanbaruExtensions.GetBias(q.IV_ATK));gg.GV_DEF=(byte)(10-GanbaruExtensions.GetBias(q.IV_DEF));gg.GV_SPA=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPA));gg.GV_SPD=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPD));gg.GV_SPE=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPE));q.ResetPartyStats();q.RefreshChecksum();if(Valid(q))p=q;
                             }
                             if(old is not null&&Compare(p,old)<=0)continue;
-                            if(save.Version==GameVersion.ZA&&IV(p)!=186)continue;
+                            if(save.Version==GameVersion.ZA&&!gaps&&IV(p)!=186)continue;
                             if(best is null||Compare(p,best)>0)best=p;
-                            if(best.IsShiny&&(save.Version==GameVersion.PLA||IV(best)==186))break;
+                            if(best.IsShiny&&(gaps||save.Version==GameVersion.PLA||IV(best)==186))break;
                         }catch(Exception ex){reasons.Add(ex.GetType().Name);}
                     }
-                    if(best?.IsShiny==true&&(save.Version==GameVersion.PLA||IV(best)==186))break;
+                    if(best?.IsShiny==true&&(gaps||save.Version==GameVersion.PLA||IV(best)==186))break;
                 }
             }
             if(best is null||(!exists&&empty.Count==0)){fail++;log.WriteLine($"{s}\t{f}\t{old?.IsShiny}\t{(old is null?0:IV(old))}\t{encs.Length}\t{attempts}\tUNRESOLVED\t\t\t\t\t{string.Join(" | ",reasons.Take(5))}");continue;}
@@ -99,7 +106,7 @@ internal static class TargetRefine
         var final=new List<PKM>();foreach(var (slot,old) in prior){var pk=read.GetBoxSlotAtIndex(slot);var wanted=changed.GetValueOrDefault(slot)??old;if(!Stored(pk).SequenceEqual(Stored(wanted)))throw new IOException("Slot mismatch");if(pk.Species!=0){if(!Valid(pk)||!RealCarrier.Own(pk,save)||Alpha(pk)!=alpha)throw new IOException("Readback invalid");final.Add(pk);}}
         if(!File.ReadAllBytes(path).SequenceEqual(bytes))throw new IOException("Original modified");
         File.WriteAllBytes(Path.Combine(output,"main"),data);
-        var json=JsonSerializer.Serialize(new{game=save.Version.ToString(),alpha,targets=targets.Count,trials,added,shinyGain,sixGain,changed=changed.Count,fail,occupied=final.Count,shiny=final.Count(x=>x.IsShiny),true6v=final.Count(x=>IV(x)==186),shiny6v=final.Count(x=>x.IsShiny&&IV(x)==186),readback=final.Count,limitation="Bounded native generation and offline legality only. No new independent seed proof; not HOME server validation."},new JsonSerializerOptions{WriteIndented=true});
+        var json=JsonSerializer.Serialize(new{game=save.Version.ToString(),alpha,gaps,targets=targets.Count,processed,trials,added,shinyGain,sixGain,changed=changed.Count,fail,occupied=final.Count,shiny=final.Count(x=>x.IsShiny),true6v=final.Count(x=>IV(x)==186),shiny6v=final.Count(x=>x.IsShiny&&IV(x)==186),readback=final.Count,limitation="Bounded native generation and offline legality only. No new independent seed proof; not HOME server validation."},new JsonSerializerOptions{WriteIndented=true});
         File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 }
