@@ -1,0 +1,31 @@
+name: CBOX V3.3 - ZA Vivillon ability correlation
+on:
+  push:
+    branches: [ci/cbox-v02]
+    paths: ['.github/workflows/cbox-v33.yml', 'tools/CBoxAudit/ZAVivillonAudit.cs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CBoxAudit/CBoxAudit.csproj -c Release -r linux-x64 --self-contained true -o publish
+      - name: Read-only template and evolution regression
+        run: |
+          ./publish/CBoxAudit za-form8-audit --blank audit
+          cat audit/summary.json
+          cat audit/match-stages.tsv
+          cat audit/ability-stages.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CBOX-V33-ZA-Vivillon-audit
+          path: audit/
+          retention-days: 7
