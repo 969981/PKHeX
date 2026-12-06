@@ -68,7 +68,7 @@ for(int i=0;i<s.SlotCount;i++){
  bool target=s.Version==GameVersion.SH && p is PK8 && enc is EncounterStatic8 && p.Species==647;
  if(target&&IV(p)==186&&!p.IsShiny){
  var strict=EncounterCriteria.Unrestricted with{IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
- int tries=0,maxHits=0,matching=0;ulong chosen=0;int bestWeight=-1,bestHeight=Size(p);PKM? best=null;
+ int tries=0,maxHits=0,matching=0;ulong chosen=0;int bestWeight=p is IScaledSize oldSize?oldSize.WeightScalar:-1,bestHeight=Size(p);PKM? best=null;
  bool Verify(PKM q,ulong seed)=>enc switch{
  EncounterStatic8 t=>Overworld8RNG.ValidateOverworldEncounter(q,(uint)seed,t.Shiny==Shiny.Random?Shiny.FixedValue:t.Shiny,t.FlawlessIVCount)&&t.IsOverworldCorrelationCorrect(q),
  EncounterStatic8b t=>Roaming8bRNG.ValidateRoamingEncounter(q,t.Shiny==Shiny.Random?Shiny.FixedValue:t.Shiny,t.FlawlessIVCount)&&t.IsStaticCorrelationCorrect(q),
@@ -111,8 +111,9 @@ for(int i=0;i<s.SlotCount;i++){
  if(best is not null){
  var trial=copy.Clone();trial.SetBoxSlotAtIndex(best.Clone(),i,EntityImportSettings.Verbatim);var back=trial.GetBoxSlotAtIndex(i);
  if(!Same(p,back)||!Valid(back)||Size(back)!=bestHeight||Digest(back)!=Digest(best)||!Verify(back,chosen)||!Equals(enc,new LegalityAnalysis(back).EncounterOriginal))throw new IOException("Static write "+i);
- copy=trial;changes[i]=Digest(back);status="STRICT_NEAR_MAX_ACCEPTED";after=bestHeight;
+ copy=trial;changes[i]=Digest(back);status="STRICT_NEAR_MAX_ACCEPTED";after=bestHeight;reason="";
  }
+ if(best is null&&baseline&&Size(p)>=253){status="ALREADY_NEAR_MAX";reason="";}
  strictRows.Add(new{slot=i,species=p.Species,nature=p.Nature.ToString(),oldSeed=oldSeed.ToString(),baselineVerified=baseline,tries,maxHits,matching,chosen=chosen.ToString(),oldWeight=p is IScaledSize ow?ow.WeightScalar:-1,newWeight=bestWeight,status});
  }
 
@@ -140,6 +141,14 @@ for(int i=0;i<read.SlotCount;i++){var p=read.GetBoxSlotAtIndex(i);if(changes.Try
 if(!Enumerable.Range(0,s.PartyCount).Select(i=>Digest(s.GetPartySlotAtIndex(i))).SequenceEqual(Enumerable.Range(0,read.PartyCount).Select(i=>Digest(read.GetPartySlotAtIndex(i)))))throw new IOException("Party");
 if(!s.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).SequenceEqual(read.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count)))))throw new IOException("Bag");
 if(!raw.SequenceEqual(File.ReadAllBytes(input)))throw new IOException("Input changed");
+var snapshot=Enumerable.Range(0,read.SlotCount).Select(i=>(Slot:i,P:read.GetBoxSlotAtIndex(i))).Where(x=>x.P.Species!=0).Select(x=>{
+ var p=x.P;var la=new LegalityAnalysis(p);var encounter=la.EncounterOriginal;
+ return new{slot=x.Slot,species=p.Species,form=p.Form,shiny=p.IsShiny,gender=p.Gender,egg=p.IsEgg,ot=p.OriginalTrainerName,otgender=p.OriginalTrainerGender,id32=p.ID32,own=p.OriginalTrainerName==read.OT&&p.ID32==read.ID32&&p.OriginalTrainerGender==read.Gender,
+ origin=p.Version.ToString(),level=p.CurrentLevel,metLevel=p.MetLevel,nature=p.Nature.ToString(),statAlignment=p.StatAlignment.ToString(),ability=p.Ability,abilityNumber=p.AbilityNumber,ivs=new[]{p.IV_HP,p.IV_ATK,p.IV_DEF,p.IV_SPA,p.IV_SPD,p.IV_SPE},evs=new[]{p.EV_HP,p.EV_ATK,p.EV_DEF,p.EV_SPA,p.EV_SPD,p.EV_SPE},ivTotal=IV(p),ht=p is IHyperTrain h?h.HyperTrainFlags:0,
+ alpha=p is IAlphaReadOnly a?(bool?)a.IsAlpha:null,dynamax=p is IDynamaxLevelReadOnly d?(int?)d.DynamaxLevel:null,gigantamax=p is IGigantamaxReadOnly g?(bool?)g.CanGigantamax:null,tera=p is ITeraType t?t.TeraTypeOriginal.ToString():null,scale=Size(p),height=p is IScaledSize z?(int?)z.HeightScalar:null,weight=p is IScaledSize w?(int?)w.WeightScalar:null,
+ moves=p.Moves,relearn=p.RelearnMoves,item=p.HeldItem,dexCaught=read.HasPokeDex?(bool?)read.GetCaught(p.Species):null,tracker=Tracker(p),nativeGift=Native(p),encounter=encounter.GetType().Name,valid=la.Valid&&p.ChecksumValid,digest=Digest(p),ec=p.EncryptionConstant,pid=p.PID};
+}).ToArray();
+File.WriteAllText(Path.Combine(output,"final-snapshot.json"),JsonSerializer.Serialize(new{game=read.Version.ToString(),ot=read.OT,gender=read.Gender,id=read.DisplayTID,checksums=read.ChecksumsValid,hasDex=read.HasPokeDex,seen=read.SeenCount,caught=read.CaughtCount,entries=snapshot,inventory=read.Inventory.Pouches.Select(x=>new{pouch=x.Type.ToString(),items=x.Items.Where(i=>i.Count>0).Select(i=>new{id=i.Index,count=i.Count})})},new JsonSerializerOptions{WriteIndented=true}));
 File.WriteAllBytes(Path.Combine(output,Path.GetFileName(input)),data);
 File.WriteAllText(Path.Combine(output,"near-max-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,sha256=Hash(data),rows,zaRows,cardRows,strictRows},new JsonSerializerOptions{WriteIndented=true}));
 Console.WriteLine(JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,entries=rows.Count,za=zaRows.Count,cards=cardRows.Count}));
