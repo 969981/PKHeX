@@ -34,11 +34,14 @@ foreach(var f in Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories))
  }catch{bad++;}
 }
 if(files==0)throw new IOException("No candidate files");
-var rows=new List<object>();int selected=0,full=0,max=0,missing=0,readback=0;
-foreach(var r in requested){
- if(!pool.TryGetValue(r.s,out var candidates)){missing++;rows.Add(new {species=r.s,r.shiny,r.role,status="MISSING"});continue;}
+var dual=v is GameVersion.PLA or GameVersion.ZA;
+var targets=requested.SelectMany(r=>(dual?new bool?[]{true,false}:new bool?[]{null}).Select(alpha=>(r.s,r.shiny,r.nature,r.role,alpha))).ToArray();
+var rows=new List<object>();int selected=0,full=0,max=0,missing=0,readback=0,alphaSelected=0,nonAlphaSelected=0,alphaMissing=0,nonAlphaMissing=0;
+void Missing(bool? alpha){missing++;if(alpha==true)alphaMissing++;else if(alpha==false)nonAlphaMissing++;}
+foreach(var r in targets){
+ if(!pool.TryGetValue(r.s,out var candidates)){Missing(r.alpha);rows.Add(new {species=r.s,r.shiny,r.role,required_alpha=r.alpha,status="MISSING"});continue;}
  var options=new List<PKM>();
- foreach(var src in candidates.Where(x=>x.IsShiny==r.shiny).OrderByDescending(IV).ThenByDescending(Size).ThenBy(x=>x.CurrentLevel).Take(64)){
+ foreach(var src in candidates.Where(x=>x.IsShiny==r.shiny&&(r.alpha is null||x is IAlpha a&&a.IsAlpha==r.alpha.Value)).OrderByDescending(IV).ThenByDescending(Size).ThenBy(x=>x.CurrentLevel).Take(64)){
  var enc=new LegalityAnalysis(src).EncounterOriginal;
  var p=src.Clone();
  void Trial(Action<PKM> edit){
@@ -59,16 +62,17 @@ foreach(var r in requested){
  }
  options.Add(p);
  }
- if(options.Count==0){missing++;rows.Add(new {species=r.s,r.shiny,r.role,status="COLOR_MISSING"});continue;}
+ if(options.Count==0){Missing(r.alpha);rows.Add(new {species=r.s,r.shiny,r.role,required_alpha=r.alpha,status="COLOR_OR_ALPHA_SOURCE_MISSING"});continue;}
  var chosen=options.OrderByDescending(IV).ThenByDescending(Size).ThenByDescending(x=>x.StatAlignment==(r.nature??Preferred(x))).ThenBy(x=>x.CurrentLevel).ThenByDescending(Weight).First();
  var b=new byte[chosen.SIZE_PARTY];chosen.WriteDecryptedDataParty(b);
  var back=EntityFormat.GetFromBytes(b.ToArray(),save.Context);
- if(back is null||!back.ChecksumValid||!new LegalityAnalysis(back).Valid){missing++;rows.Add(new {species=r.s,r.shiny,r.role,status="READBACK_FAILED"});continue;}
- selected++;readback++;if(IV(back)==186)full++;if(Size(back)==255)max++;
+ if(back is null||!back.ChecksumValid||!new LegalityAnalysis(back).Valid){Missing(r.alpha);rows.Add(new {species=r.s,r.shiny,r.role,required_alpha=r.alpha,status="READBACK_FAILED"});continue;}
+ selected++;readback++;if(r.alpha==true)alphaSelected++;else if(r.alpha==false)nonAlphaSelected++;if(IV(back)==186)full++;if(Size(back)==255)max++;
  var ext=v switch{GameVersion.GP or GameVersion.GE=>"pb7",GameVersion.BD or GameVersion.SP=>"pb8",GameVersion.SW or GameVersion.SH=>"pk8",GameVersion.SL or GameVersion.VL=>"pk9",GameVersion.PLA=>"pa8",_=>"pa9"};
- File.WriteAllBytes(Path.Combine(output,$"{selected:D3}-{r.s}-{r.role}.{ext}"),b);
- rows.Add(new {species=r.s,r.shiny,r.role,status="LEGAL_CANDIDATE",iv=IV(back),level=back.CurrentLevel,nature=back.Nature.ToString(),effective_nature=back.StatAlignment.ToString(),size=Size(back),weight=Weight(back),alpha=back is IAlpha a&&a.IsAlpha,origin=back.Version.ToString(),held_item=back.HeldItem,original_trainer_verified=false});
+ var dir=Path.Combine(output,r.alpha==true?"Alpha":r.alpha==false?"NonAlpha":"Standard");Directory.CreateDirectory(dir);
+ File.WriteAllBytes(Path.Combine(dir,$"{selected:D3}-{r.s}-{r.role}.{ext}"),b);
+ rows.Add(new {species=r.s,r.shiny,r.role,required_alpha=r.alpha,status="LEGAL_CANDIDATE",iv=IV(back),level=back.CurrentLevel,nature=back.Nature.ToString(),effective_nature=back.StatAlignment.ToString(),size=Size(back),weight=Weight(back),alpha=back is IAlpha a&&a.IsAlpha,origin=back.Version.ToString(),held_item=back.HeldItem,original_trainer_verified=false});
 }
-var json=JsonSerializer.Serialize(new {game=v.ToString(),targets=requested.Count,files,bad,selected,full_6v=full,max_size_255=max,missing,legal_readback=readback,real_save_modified=false,limitations="Candidate audit only; no private save, no bag or final trainer matching. Lowest observed legal candidate, not global minimum. Armor roles require final held-item assignment. Max size not universally attainable.",rows},new JsonSerializerOptions{WriteIndented=true});
+var json=JsonSerializer.Serialize(new {game=v.ToString(),base_species_requests=requested.Count,targets=targets.Length,dual_alpha_collections=dual,alpha_selected=alphaSelected,nonalpha_selected=nonAlphaSelected,alpha_missing=alphaMissing,nonalpha_missing=nonAlphaMissing,files,bad,selected,full_6v=full,max_size_255=max,missing,legal_readback=readback,real_save_modified=false,limitations="Candidate audit only; no private save, no bag or final trainer matching. Lowest observed legal candidate, not global minimum. Armor roles require final held-item assignment. Max size not universally attainable. Missing alpha or non-alpha candidates are not proof of impossibility; never flip alpha flags.",rows},new JsonSerializerOptions{WriteIndented=true});
 File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);
 static bool qNatureAllowed(PKM p)=>p is PB7;
