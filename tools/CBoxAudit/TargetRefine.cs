@@ -83,7 +83,10 @@ internal static class TargetRefine
                             if(p.Species!=s||p.Form!=f){
                                 p.Species=s;p.Form=f;p.CurrentLevel=100;
                                 p.Nickname=SpeciesName.GetSpeciesNameGeneration(s,p.Language,p.Generation);p.IsNicknamed=false;
-                                p.RefreshAbility(p.AbilityNumber==4?2:p.AbilityNumber==2?1:0);
+                                // ZA native gift Spewpa Form 8 retains its encounter ability through evolution.
+                                // Scope to the proven native template; all other paths remain unchanged.
+                                if (!(p is PA9 && s == 666 && f == 8 && e is EncounterGift9a { Species: 665, Form: 8, Location: 30029 }))
+                                    p.RefreshAbility(p.AbilityNumber==4?2:p.AbilityNumber==2?1:0);
                                 if(old is IFormArgument oa&&p is IFormArgument pa)pa.FormArgument=oa.FormArgument;
                                 p.SetMoveset();p.HealPP();
                             }
