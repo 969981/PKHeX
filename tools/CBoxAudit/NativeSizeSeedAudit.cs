@@ -11,6 +11,9 @@ internal static class NativeSizeSeedAudit
         Directory.CreateDirectory(output);EncounterEvent.RefreshMGDB();
         int cap=int.TryParse(Environment.GetEnvironmentVariable("CBOX_SIZE_SEEDS"),out var n)?Math.Clamp(n,1000,2000000):20000;
         int limit=int.TryParse(Environment.GetEnvironmentVariable("CBOX_SIZE_TARGETS"),out var lim)?Math.Clamp(lim,1,745):745;
+        var selected=Environment.GetEnvironmentVariable("CBOX_SIZE_SLOTS")?.Split(',',StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToHashSet();
+        var histogram=new long[256];var rejects=new Dictionary<string,int>();
+        using var detail=new StreamWriter(Path.Combine(output,"max-hits.tsv"));detail.WriteLine("Slot\tSpecies\tSeed\tCorrelation\tOldGender\tNewGender\tOldAbility\tNewAbility\tOldSlot\tNewSlot\tPreserved\tSeedVerified\tLegal\tSameEncounter\tReport");
         int occupied=0,targets=0,unsupported=0,fixedIV=0,fixedSource=0,fullHits=0,maxHits=0,verified=0,model=0,failed=0;
         long trials=0;var used=new HashSet<ulong>();
         using var log=new StreamWriter(Path.Combine(output,"native-size.tsv"));
@@ -20,7 +23,7 @@ internal static class NativeSizeSeedAudit
             var la=new LegalityAnalysis(old);if(!old.ChecksumValid||!la.Valid||old is not IScaledSize3 size||old is IAlphaReadOnly {IsAlpha:true})throw new IOException("Unexpected baseline");
             var e=la.EncounterOriginal;
             void Log(string status,string why,string correlation="",int attempts=0,ulong seed=0,int after=0)=>log.WriteLine($"{i}\t{old.Species}\t{old.Form}\t{old.IsShiny}\t{old.IVTotal}\t{size.Scale}\t{e.GetType().Name}\t{correlation}\t{attempts}\t{(seed==0?"":seed.ToString("X16"))}\t{after}\t{status}\t{Clean(why)}");
-            if(size.Scale==255)continue;
+            if(size.Scale==255||selected is not null&&!selected.Contains(i))continue;
             if(e is MysteryGift or IFixedTrainer {IsFixedTrainer:true}||old is IHomeTrack {HasTracker:true}){fixedSource++;Log("PRESERVED","Fixed gift or existing HOME identity");continue;}
             if(old.IVTotal!=186){fixedIV++;Log("PRESERVED","Non-6V baseline; retain fixed IV and hyper-training");continue;}
             if(targets>=limit)continue;
@@ -42,9 +45,11 @@ internal static class NativeSizeSeedAudit
                     }
                     trials++;attempts++;
                     if(!Overworld8aRNG.TryApplyFromSeed(p,crit,param,seed)||p.IVTotal!=186||p.IsShiny!=old.IsShiny)continue;fullHits++;
-                    if(p.HeightScalar!=255)continue;maxHits++;
+                    histogram[p.HeightScalar]++;if(p.HeightScalar!=255)continue;maxHits++;
                     p.Scale=p.HeightScalar;p.ResetHeight();p.ResetWeight();p.StatAlignment=origin.StatAlignment;p.ResetPartyStats();p.RefreshChecksum();
-                    if(!Same(p,old)||p.IsAlpha||!Overworld8aRNG.Verify(p,seed,param)||!new LegalityAnalysis(p).Valid||!Equals(e,new LegalityAnalysis(p).EncounterOriginal)||!used.Add(seed)){why="Candidate failed preservation, seed or legality check";continue;}
+                    var check=new LegalityAnalysis(p);bool preserved=Same(p,old)&&!p.IsAlpha,seedOK=Overworld8aRNG.Verify(p,seed,param),sameEncounter=Equals(e,check.EncounterOriginal);
+                    detail.WriteLine($"{i}\t{p.Species}\t{seed:X16}\t{"Overworld8a"}\t{old.Gender}\t{p.Gender}\t{old.Ability}\t{p.Ability}\t{old.AbilityNumber}\t{p.AbilityNumber}\t{preserved}\t{seedOK}\t{check.Valid}\t{sameEncounter}\t{Clean(check.Report())}");
+                    if(!preserved||!seedOK||!check.Valid||!sameEncounter||!used.Add(seed)){why=$"Preserved={preserved}; Seed={seedOK}; Legal={check.Valid}; Encounter={sameEncounter}";rejects[why]=rejects.GetValueOrDefault(why)+1;continue;}
                     verified++;success=true;Log("ENTITY_SEED_VERIFIED","Native height scalar maximum; weight not constrained","Overworld8a",attempts,seed,p.Scale);break;
                 }
             }else if(old is PA9 za&&e is EncounterSlot9a or EncounterStatic9a or EncounterGift9a){
@@ -60,9 +65,11 @@ internal static class NativeSizeSeedAudit
                     }
                     trials++;attempts++;
                     if(!LumioseRNG.GenerateData(p,param,crit,seed)||p.IVTotal!=186||p.IsShiny!=old.IsShiny)continue;fullHits++;
-                    if(p.Scale!=255)continue;maxHits++;
+                    histogram[p.Scale]++;if(p.Scale!=255)continue;maxHits++;
                     p.StatAlignment=za.StatAlignment;p.ResetPartyStats();p.RefreshChecksum();
-                    if(!Same(p,old)||p.IsAlpha||!LumioseRNG.Verify(p,param,seed)||!new LegalityAnalysis(p).Valid||!Equals(e,new LegalityAnalysis(p).EncounterOriginal)||!used.Add(seed)){why="Candidate failed preservation, seed or legality check";continue;}
+                    var check=new LegalityAnalysis(p);bool preserved=Same(p,old)&&!p.IsAlpha,seedOK=LumioseRNG.Verify(p,param,seed),sameEncounter=Equals(e,check.EncounterOriginal);
+                    detail.WriteLine($"{i}\t{p.Species}\t{seed:X16}\t{param.Correlation}\t{old.Gender}\t{p.Gender}\t{old.Ability}\t{p.Ability}\t{old.AbilityNumber}\t{p.AbilityNumber}\t{preserved}\t{seedOK}\t{check.Valid}\t{sameEncounter}\t{Clean(check.Report())}");
+                    if(!preserved||!seedOK||!check.Valid||!sameEncounter||!used.Add(seed)){why=$"Preserved={preserved}; Seed={seedOK}; Legal={check.Valid}; Encounter={sameEncounter}";rejects[why]=rejects.GetValueOrDefault(why)+1;continue;}
                     bool independent=param.Correlation==LumioseCorrelation.ReApplyIVs;if(independent)model++;else verified++;
                     success=true;Log(independent?"INDEPENDENT_IV_MODEL":"ENTITY_SEED_VERIFIED","Native scale maximum; original encounter preserved",param.Correlation.ToString(),attempts,seed,p.Scale);break;
                 }
@@ -70,6 +77,6 @@ internal static class NativeSizeSeedAudit
             if(!success){failed++;Log("UNRESOLVED",why,"",attempts);}
         }
         if(!source.SequenceEqual(File.ReadAllBytes(path)))throw new IOException("Original modified");
-        var summary=JsonSerializer.Serialize(new{occupied,cap,limit,targets,unsupported,fixedIV,fixedSource,trials,fullHits,maxHits,verified,model,failed,limitation="Read-only bounded native entity seed search. LA scale mirrors generated height; ZA scale is generated. Gender, ability, moves, IV total, alignment and encounter preserved. Native nature, PID, EC and size may differ in candidates. Independent IV model not a full IV seed proof. No writes, no HOME or gameplay proof."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),summary);Console.WriteLine(summary);return 0;
+        var summary=JsonSerializer.Serialize(new{occupied,cap,limit,targets,unsupported,fixedIV,fixedSource,trials,fullHits,maxHits,verified,model,failed,histogram,rejects,limitation="Read-only bounded native entity seed search. LA scale mirrors generated height; ZA scale is generated. Gender, ability, moves, IV total, alignment and encounter preserved. Native nature, PID, EC and size may differ in candidates. Independent IV model not a full IV seed proof. No writes, no HOME or gameplay proof."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),summary);Console.WriteLine(summary);return 0;
     }
 }
