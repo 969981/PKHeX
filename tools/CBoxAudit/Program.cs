@@ -2,6 +2,8 @@ using PKHeX.Core;
 using System.Text.Json;
 using System.Security.Cryptography;
 
+if(args.Length == 3 && args[0] == "za-seed-refine") return ZASeedRefine.Run(args[1],args[2]);
+if(args.Length == 3 && args[0] == "la-six-refine") return LASeedRefine.Run(args[1],args[2],false,true);
 if(args.Length == 4 && args[0] == "target-refine") return TargetRefine.Run(args[1],args[2],bool.Parse(args[3]));
 if(args.Length == 4 && args[0] == "la-scope") return LAScope.Run(args[1],args[2],bool.Parse(args[3]));
 if(args.Length == 3 && args[0] == "dex-real") return RealDexAudit.Run(args[1],args[2]);

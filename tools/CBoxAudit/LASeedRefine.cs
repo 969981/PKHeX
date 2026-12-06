@@ -32,7 +32,7 @@ internal static class LASeedRefine
         for(int i=0;i<6;i++)if((mask&(1<<i))==0&&rng.NextInt(32)!=31)return false;
         return true;
     }
-    public static int Run(string path,string output,bool alpha)
+    public static int Run(string path,string output,bool alpha,bool sixOnly=false)
     {
         var bytes=File.ReadAllBytes(path);
         var save=RealCarrier.Load(path);if(save.Version!=GameVersion.PLA)throw new IOException("LA only");
@@ -52,14 +52,15 @@ internal static class LASeedRefine
         {
             if(old.Species==0)continue;
             if(old is not PA8 pa||pa.IsAlpha!=alpha||!RealCarrier.Own(old,save)||!Valid(old))throw new IOException("Unexpected baseline entity");
-            if(alpha?IV(old)==186:old.IsShiny)continue;
+            if(alpha||sixOnly?IV(old)==186:old.IsShiny)continue;
+            if(sixOnly&&!old.IsShiny)continue;
             if(attempted>=budget)break;
             if(save.IsBoxSlotOverwriteProtected(slot))continue;
             attempted++;
             var enc=new LegalityAnalysis(old).EncounterOriginal;
             var tr=new SimpleTrainerInfo(GameVersion.PLA){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
             var criteria=EncounterCriteria.Unrestricted with {Shiny=alpha&&!old.IsShiny?Shiny.Never:Shiny.Always};
-            if(alpha)criteria=criteria with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
+            if(alpha||sixOnly)criteria=criteria with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
             var templates=new List<EncounterSlot8a>();
             if(enc is EncounterSlot8a current&&current.IsAlpha==alpha)templates.Add(current);
             // Alternate exact native sources are needed when the original encounter is locked or static.
@@ -92,13 +93,13 @@ internal static class LASeedRefine
                     var stream=new Xoroshiro128Plus(Util.Rand.Rand64());
                     // Deterministic equivalence sample for the prefilter before using it.
                     var tester=new Xoroshiro128Plus(0x18273645UL);
-                    for(int ti=0;ti<64;ti++){ulong ss=tester.Next();var tmp=(PA8)origin.Clone();bool expected=Overworld8aRNG.TryApplyFromSeed(tmp,criteria,param,ss);bool actual=SeedPass(ss,param,criteria.Shiny!=Shiny.Never,alpha);if(param.Shiny==Shiny.Random&&expected!=actual)throw new InvalidOperationException("Prefilter mismatch");prefilterTests++;}
+                    for(int ti=0;ti<64;ti++){ulong ss=tester.Next();var tmp=(PA8)origin.Clone();bool expected=Overworld8aRNG.TryApplyFromSeed(tmp,criteria,param,ss);bool actual=SeedPass(ss,param,criteria.Shiny!=Shiny.Never,alpha||sixOnly);if(param.Shiny==Shiny.Random&&expected!=actual)throw new InvalidOperationException("Prefilter mismatch");prefilterTests++;}
                     int cap=maxSeeds/ordered.Length;
                     for(int j=0;j<cap;j++)
                     {
                         ulong entitySeed=stream.Next();
                         tries++;
-                        if(!SeedPass(entitySeed,param,criteria.Shiny!=Shiny.Never,alpha))continue;
+                        if(!SeedPass(entitySeed,param,criteria.Shiny!=Shiny.Never,alpha||sixOnly))continue;
                         fullGeneratorCalls++;
                         p=(PA8)origin.Clone();
                         if(!Overworld8aRNG.TryApplyFromSeed(p,criteria,param,entitySeed))continue;
@@ -110,7 +111,7 @@ internal static class LASeedRefine
                             if(p is IFormArgument fa&&old is IFormArgument sa)fa.FormArgument=sa.FormArgument;
                             p.ResetHeight();p.ResetWeight();p.SetMoveset();p.HealPP();
                         }
-                        if(!Better(p,old)||usedSeeds.Contains(entitySeed)||alpha&&(p.IsShiny!=old.IsShiny||IV(p)!=186)||!alpha&&!p.IsShiny)continue;
+                        if(!Better(p,old)||usedSeeds.Contains(entitySeed)||(alpha||sixOnly)&&(p.IsShiny!=old.IsShiny||IV(p)!=186)||!alpha&&!p.IsShiny)continue;
                         p.Scale=p.HeightScalar;p.StatAlignment=old.StatAlignment;
                         if(p is IGanbaru g)
                         {
@@ -150,7 +151,7 @@ internal static class LASeedRefine
         if(!read.Inventory.Pouches.SelectMany(x=>x.Items.Select(i=>(x.Type,i.Index,i.Count))).SequenceEqual(inventory))throw new IOException("Inventory changed");
         if(!File.ReadAllBytes(path).SequenceEqual(bytes))throw new IOException("Original modified");
         File.WriteAllBytes(Path.Combine(output,"main"),data);
-        var summary=new {alpha,maxSeeds,attempted,tries,fullGeneratorCalls,prefilterTests,evolutionGain,changed=changed.Count,shinyGain,sixGain,failed,scopeSkipped,seedProven,occupied=final.Count,shiny=final.Count(p=>p.IsShiny),true6v=final.Count(p=>IV(p)==186),shiny6v=final.Count(p=>p.IsShiny&&IV(p)==186),readback=final.Count,original_unchanged=true,limitation="Bounded wild entity-seed generation verified by Overworld8aRNG.Verify before and after serialized save readback. Assumes achievable max dex/charm rolls. Does not prove group/slot/alpha-move seed or current playthrough progress. Shiny priority may reduce IV on newly shiny non-alpha. No complete lock/dex claim."};
+        var summary=new {alpha,sixOnly,maxSeeds,attempted,tries,fullGeneratorCalls,prefilterTests,evolutionGain,changed=changed.Count,shinyGain,sixGain,failed,scopeSkipped,seedProven,occupied=final.Count,shiny=final.Count(p=>p.IsShiny),true6v=final.Count(p=>IV(p)==186),shiny6v=final.Count(p=>p.IsShiny&&IV(p)==186),readback=final.Count,original_unchanged=true,limitation="Bounded wild entity-seed generation verified by Overworld8aRNG.Verify before and after serialized save readback. Assumes achievable max dex/charm rolls. Does not prove group/slot/alpha-move seed or current playthrough progress. Shiny priority may reduce IV on newly shiny non-alpha. No complete lock/dex claim."};
         var json=JsonSerializer.Serialize(summary,new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 }
