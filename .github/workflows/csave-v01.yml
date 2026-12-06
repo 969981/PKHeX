@@ -1,4 +1,4 @@
-name: CSAVE V0.2 - opening roster and dual alpha collection legality
+name: CSAVE V0.3 - combined candidate recovery and optional size
 on:
   push:
     branches: [ci/csave-v01]
@@ -70,6 +70,24 @@ jobs:
           run-id: 46803747617
           github-token: ${{ github.token }}
           path: source/za-low
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-CustomerV63-${{ matrix.game }}
+          run-id: 47468239434
+          github-token: ${{ github.token }}
+          path: source/customer
+      - uses: actions/download-artifact@v4
+        with:
+          name: CBOX-V05-${{ matrix.game }}-gap-probe
+          run-id: 47600376638
+          github-token: ${{ github.token }}
+          path: source/gap
+      - uses: actions/download-artifact@v4
+        with:
+          name: CBOX-V06-${{ matrix.game }}-evolution
+          run-id: 47600882189
+          github-token: ${{ github.token }}
+          path: source/evolution
       - name: Run PKHeX candidate and size audit
         run: |
           dotnet run --no-build --project tools/CSaveAudit/CSaveAudit.csproj -c Release -- ${{ matrix.game }} source output
@@ -77,6 +95,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: CSAVE-V02-${{ matrix.game }}-candidates
+          name: CSAVE-V03-${{ matrix.game }}-candidates
           path: output/
           retention-days: 7
