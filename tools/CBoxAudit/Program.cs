@@ -2,6 +2,8 @@ using PKHeX.Core;
 using System.Text.Json;
 using System.Security.Cryptography;
 
+if(args.Length == 6 && args[0] == "real-alpha") return QualityAudit.Run(args[1],args[2],args[3],args[4],bool.Parse(args[5]));
+if(args.Length == 4 && args[0] == "real-events") return RealEvents.Run(args[1],args[2],args[3]);
 if(args.Length == 2 && args[0] == "inspect-real") return RealCarrier.Inspect(args[1]);
 if(args.Length == 5 && args[0] == "real-pack") return QualityAudit.Run(args[1],args[2],args[3],args[4]);
 if(args.Length == 5 && args[0] == "cross-source") return CrossSourceAudit.Run(args[1],args[2],args[3],args[4]);

@@ -33,8 +33,8 @@ internal static class RealCarrier
         var crit=EncounterCriteria.Unrestricted with {Shiny=source.IsShiny?Shiny.Always:Shiny.Never,Nature=desired};
         var strict=crit with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
         PKM? best=null;
-        foreach(var c in new[]{strict,crit})
-        for(int attempt=0;attempt<8;attempt++)
+        foreach(var c in new[]{strict,strict with {Nature=Nature.Random},crit,crit with {Nature=Nature.Random}})
+        for(int attempt=0;attempt<(source.Context is EntityContext.Gen8a or EntityContext.Gen9a?16:8);attempt++)
         {
             try
             {
@@ -49,6 +49,7 @@ internal static class RealCarrier
                     p.SetMoveset();p.HealPP();
                 }
                 p.ResetPartyStats();if(p is PB7 b7)b7.ResetCalculatedValues();p.RefreshChecksum();
+                if(source is IAlphaReadOnly srcAlpha && (p is not IAlphaReadOnly dstAlpha || srcAlpha.IsAlpha!=dstAlpha.IsAlpha))continue;
                 if(p.Species!=source.Species||p.Form!=source.Form||!Own(p,save)||!Valid(p)||!Equals(enc,new LegalityAnalysis(p).EncounterOriginal))continue;
                 if(best is null||IV(p)>IV(best))best=p;
                 if(IV(p)==186){status="OWN_REGENERATED";return p;}
@@ -79,7 +80,7 @@ internal static class RealCarrier
                     var scratch=copy.Clone();var flags=EntityImportFlags.Adapt|EntityImportFlags.Condition|EntityImportFlags.Checksum|EntityImportFlags.Dex;
                     scratch.SetBoxSlotAtIndex(p.Clone(),slot,EntityImportSettings.FromFlags(flags));
                     var back=scratch.GetBoxSlotAtIndex(slot);
-                    if(!Valid(back)||back.Species!=p.Species||back.Form!=p.Form||back.IsShiny!=p.IsShiny||back.ID32!=p.ID32||back.OriginalTrainerName!=p.OriginalTrainerName||IV(back)!=IV(p))throw new IOException("Adapted slot mismatch");
+                    if(!Valid(back)||back.Species!=p.Species||back.Form!=p.Form||back.IsShiny!=p.IsShiny||back.ID32!=p.ID32||back.OriginalTrainerName!=p.OriginalTrainerName||IV(back)!=IV(p)||(p is IAlphaReadOnly ap && (back is not IAlphaReadOnly ab || ap.IsAlpha!=ab.IsAlpha)))throw new IOException("Adapted slot mismatch");
                     copy=scratch;expected[slot]=Hash(Stored(back));
                     log.WriteLine($"{volume+1}\t{slot}\t{p.Species}\t{p.Form}\t{p.IsShiny}\t{IV(p)}\t{Own(back,original)}\tSLOT_ACCEPTED");
                 }catch(Exception ex){rejected++;log.WriteLine($"{volume+1}\t{slot}\t{p.Species}\t{p.Form}\t{p.IsShiny}\t{IV(p)}\t{Own(p,original)}\tREJECTED:{ex.GetType().Name}");}

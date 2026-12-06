@@ -23,7 +23,7 @@ internal static class QualityAudit
         var b2=new byte[q.SIZE_PARTY];q.WriteDecryptedDataParty(b2);
         return b.SequenceEqual(b2);
     }
-    public static int Run(string game,string input,string output,string? template=null)
+    public static int Run(string game,string input,string output,string? template=null,bool? alpha=null)
     {
         var v=Enum.Parse<GameVersion>(game);
         var save=template is null?BlankSaveFile.Get(v,"CBOX",LanguageID.English):RealCarrier.Load(template);
@@ -50,6 +50,8 @@ internal static class QualityAudit
             try{
                 var p=EntityFormat.GetFromBytes(File.ReadAllBytes(file),save.Context);
                 if(p is null||p.GetType()!=save.PKMType||!p.ChecksumValid||p.IsEgg||!targets.Contains((p.Species,p.Form))||!Valid(p,save.Context)){invalid++;continue;}
+                if(alpha.HasValue && (p is not IAlphaReadOnly ar || ar.IsAlpha!=alpha.Value))continue;
+                if(new LegalityAnalysis(p).EncounterOriginal is MysteryGift)continue;
                 if(!pool.TryGetValue((p.Species,p.Form),out var a))pool[(p.Species,p.Form)]=a=[];
                 a.Add(p);
             }catch(Exception){invalid++;}
@@ -93,7 +95,15 @@ internal static class QualityAudit
             var p=a.OrderByDescending(x=>x.IsShiny).ThenByDescending(IV).ThenByDescending(x=>x.Nature==Preferred(x)).ThenBy(x=>x.CurrentLevel).ThenByDescending(x=>x.Version==v).First().Clone();
             if(template is not null)
             {
-                var prepared=RealCarrier.Prepare(p,save,Preferred(p),out var status);
+                PKM? prepared=null;string status="OWN_UNRESOLVED";
+                foreach(var src in a.OrderByDescending(x=>x.IsShiny).ThenByDescending(IV).ThenBy(x=>x.CurrentLevel).GroupBy(x=>(x.IsShiny,x.Version,new LegalityAnalysis(x).EncounterOriginal)).Select(x=>x.First()).Take(12))
+                {
+                    var candidate=RealCarrier.Prepare(src,save,Preferred(src),out var candidateStatus);
+                    if(candidate is null)continue;
+                    if(prepared is null || candidate.IsShiny&&!prepared.IsShiny || candidate.IsShiny==prepared.IsShiny&&IV(candidate)>IV(prepared))
+                    {prepared=candidate;status=candidateStatus;}
+                    if(prepared.IsShiny&&IV(prepared)==186)break;
+                }
                 if(prepared is null){ownRejected++;missing++;log.WriteLine($"{k.Item1}\t{k.Item2}\tOWN_ID_UNRESOLVED");continue;}
                 p=prepared;
                 if(status=="OWN_ALREADY")ownMatched++;else if(status=="OWN_REGENERATED")ownRegenerated++;else ownFixed++;
@@ -179,7 +189,7 @@ internal static class QualityAudit
         }
         if(shiny+normal+missing!=targets.Count)throw new InvalidOperationException("Target count invariant");
         var packing=template is null?PackSmoke(save,selection,output):RealCarrier.Pack(template,save,selection,output);
-        var json=JsonSerializer.Serialize(new {game,packing,targets=targets.Count,files,invalid,shiny,normal_only_unproven=normal,missing,selected_true6v=six,selected_shiny_true6v=shiny6,selected_valid_readback=selectedValid,selected_with_accepted_edits=modified,fixed_sources_preserved=fixedSources,ownRejected,ownMatched,ownRegenerated,ownFixed,preferredNative,preferredEffective,moveSlots,otMemoryPresent,htMemoryPresent,heldItemPresent,form_trials,form_added_shiny,form_added_normal,alcremie_variants,attempted,accepted,rejected,diagnostic,final_ready=false,limitation="Merged real historical and neutral proof candidate files. Trial edits in memory only, no PKM export; accepted edits not necessarily changes or optimal competitive sets. No lock proof, no full gender/argument completeness; Alcremie decoration probes counted separately, no actual customer save writes. Source OT identity not changed."},new JsonSerializerOptions{WriteIndented=true});
+        var json=JsonSerializer.Serialize(new {game,alpha,packing,targets=targets.Count,files,invalid,shiny,normal_only_unproven=normal,missing,selected_true6v=six,selected_shiny_true6v=shiny6,selected_valid_readback=selectedValid,selected_with_accepted_edits=modified,fixed_sources_preserved=fixedSources,ownRejected,ownMatched,ownRegenerated,ownFixed,preferredNative,preferredEffective,moveSlots,otMemoryPresent,htMemoryPresent,heldItemPresent,form_trials,form_added_shiny,form_added_normal,alcremie_variants,attempted,accepted,rejected,diagnostic,final_ready=false,limitation="Merged real historical and neutral proof candidate files. Trial edits in memory only, no PKM export; accepted edits not necessarily changes or optimal competitive sets. No lock proof, no full gender/argument completeness; Alcremie decoration probes counted separately, no actual customer save writes. Source OT identity not changed."},new JsonSerializerOptions{WriteIndented=true});
         File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 
