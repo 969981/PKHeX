@@ -83,14 +83,14 @@ for(int i=0;i<s.SlotCount;i++){
  tries++;
  if(p is not PA9&&seed>uint.MaxValue)continue;
  var q=p.Clone();bool ok=false;
- if(q is PK8 a&&enc is EncounterStatic8 st){
+ if(q is PK8 owpk&&enc is EncounterStatic8 st){
  if(st.FlawlessIVCount!=3||!st.IsOverworldCorrelation)continue;
  var rng=new Xoroshiro128Plus(seed);
- a.EncryptionConstant=(uint)rng.NextInt();a.PID=(uint)rng.NextInt();
+ owpk.EncryptionConstant=(uint)rng.NextInt();owpk.PID=(uint)rng.NextInt();
  int flags=0;while(System.Numerics.BitOperations.PopCount((uint)flags)<3)flags|=1<<(int)rng.NextInt(6);
  bool all31=true;for(int j=0;j<6;j++)if((flags&(1<<j))==0&&rng.NextInt(32)!=31){all31=false;break;}
  if(!all31)continue;
- a.HeightScalar=(byte)(rng.NextInt(129)+rng.NextInt(128));a.WeightScalar=(byte)(rng.NextInt(129)+rng.NextInt(128));ok=true;
+ owpk.HeightScalar=(byte)(rng.NextInt(129)+rng.NextInt(128));owpk.WeightScalar=(byte)(rng.NextInt(129)+rng.NextInt(128));ok=true;
  }else if(q is PB8 b&&enc is EncounterStatic8b st2){
  ok=Roaming8bRNG.TryApplyFromSeed(b,strict,Shiny.Never,st2.FlawlessIVCount,(uint)seed);
  }else if(q is PA9 c&&enc is EncounterGift9a st3){
@@ -103,7 +103,7 @@ for(int i=0;i<s.SlotCount;i++){
  int weight=q is IScaledSize w?w.WeightScalar:0;
  if(weight<=bestWeight)continue;
  if(Enumerable.Range(0,copy.SlotCount).Any(j=>j!=i&&copy.GetBoxSlotAtIndex(j).Species!=0&&copy.GetBoxSlotAtIndex(j).EncryptionConstant==q.EncryptionConstant&&copy.GetBoxSlotAtIndex(j).PID==q.PID))continue;
- if(q is IScaledSizeValue v){v.ResetHeight();v.ResetWeight();}
+ if(q is IScaledSizeValue qsize){qsize.ResetHeight();qsize.ResetWeight();}
  q.HealPP();q.ResetPartyStats();q.RefreshChecksum();
  if(!Valid(q)||!Equals(enc,new LegalityAnalysis(q).EncounterOriginal))continue;
  best=q;bestWeight=weight;chosen=seed;
