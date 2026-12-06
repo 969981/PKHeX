@@ -1,0 +1,45 @@
+name: CBOX V0.6 - remaining evolution and egg gap probes
+on:
+  push:
+    branches: [ci/cbox-v02]
+    paths: ['.github/workflows/cbox-v06.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evolution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [GE, GP, BD, SP, SW, SH, SL, VL, PLA, ZA]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: CBOX-V04-${{ matrix.game }}-audit
+          run-id: 47599962128
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: CBOX-V05-${{ matrix.game }}-gap-probe
+          run-id: 47600376638
+          github-token: ${{ github.token }}
+          path: previous
+      - name: Probe remaining gaps through native evolution chains and egg templates
+        run: dotnet run --project tools/CBoxAudit/CBoxAudit.csproj -c Release -- evolution ${{ matrix.game }} baseline/form-gap.tsv previous/gap-probe.tsv output
+      - run: cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CBOX-V06-${{ matrix.game }}-evolution
+          path: output/
+          retention-days: 7
