@@ -49,6 +49,7 @@ internal static class LASeedRefine
         var rejectionCounts=new Dictionary<string,int>();
         using var rejects=new StreamWriter(Path.Combine(output,"rejections.tsv"));
         rejects.WriteLine("Slot\tSpecies\tForm\tEncounterSpecies\tEncounterForm\tLocation\tSeed\tStage\tReason");
+        int reverseTests=0;long reverseSamples=0;bool reverseEnabled=!alpha&&sixOnly&&Environment.GetEnvironmentVariable("CBOX_LA_REVERSE")=="1";if(reverseEnabled)reverseTests=LAReverse6V.SelfTest();
         int budget=int.TryParse(Environment.GetEnvironmentVariable("CBOX_LA_BUDGET"),out int limit)?limit:312;
         using var log=new StreamWriter(Path.Combine(output,"refine.tsv"));log.WriteLine("Slot\tSpecies\tForm\tBeforeShiny\tBeforeIV\tAfterShiny\tAfterIV\tStatus");
         foreach(var (slot,old) in prior)
@@ -102,6 +103,7 @@ internal static class LASeedRefine
                     for(int j=0;j<cap;j++)
                     {
                         ulong entitySeed=stream.Next();
+                        if(reverseEnabled&&param.FlawlessIVs==0&&param.Shiny==Shiny.Random&&param.RollCount>1){if(!LAReverse6V.TrySample(3+j%(param.RollCount-1),entitySeed,out entitySeed))continue;reverseSamples++;}
                         tries++;
                         if(!SeedPass(entitySeed,param,criteria.Shiny!=Shiny.Never,alpha||sixOnly))continue;
                         fullGeneratorCalls++;
@@ -160,7 +162,7 @@ internal static class LASeedRefine
         if(!read.Inventory.Pouches.SelectMany(x=>x.Items.Select(i=>(x.Type,i.Index,i.Count))).SequenceEqual(inventory))throw new IOException("Inventory changed");
         if(!File.ReadAllBytes(path).SequenceEqual(bytes))throw new IOException("Original modified");
         File.WriteAllBytes(Path.Combine(output,"main"),data);
-        var summary=new {alpha,sixOnly,maxSeeds,attempted,tries,fullGeneratorCalls,prefilterTests,evolutionGain,changed=changed.Count,shinyGain,sixGain,failed,scopeSkipped,seedProven,rejectionCounts,occupied=final.Count,shiny=final.Count(p=>p.IsShiny),true6v=final.Count(p=>IV(p)==186),shiny6v=final.Count(p=>p.IsShiny&&IV(p)==186),readback=final.Count,original_unchanged=true,limitation="Bounded wild entity-seed generation verified by Overworld8aRNG.Verify before and after serialized save readback. Assumes achievable max dex/charm rolls. Does not prove group/slot/alpha-move seed or current playthrough progress. Shiny priority may reduce IV on newly shiny non-alpha. No complete lock/dex claim."};
+        var summary=new {alpha,sixOnly,maxSeeds,attempted,tries,fullGeneratorCalls,prefilterTests,evolutionGain,changed=changed.Count,shinyGain,sixGain,failed,scopeSkipped,seedProven,reverseEnabled,reverseTests,reverseSamples,rejectionCounts,occupied=final.Count,shiny=final.Count(p=>p.IsShiny),true6v=final.Count(p=>IV(p)==186),shiny6v=final.Count(p=>p.IsShiny&&IV(p)==186),readback=final.Count,original_unchanged=true,limitation="Bounded wild entity-seed generation verified by Overworld8aRNG.Verify before and after serialized save readback. Assumes achievable max dex/charm rolls. Does not prove group/slot/alpha-move seed or current playthrough progress. Shiny priority may reduce IV on newly shiny non-alpha. No complete lock/dex claim."};
         var json=JsonSerializer.Serialize(summary,new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 }
