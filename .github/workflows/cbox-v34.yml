@@ -1,0 +1,38 @@
+name: CBOX V3.4 - Origin discard diagnostics
+on:
+  push:
+    branches: [ci/cbox-v02]
+    paths: ['.github/workflows/cbox-v34.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Locate origin discard implementations
+        run: |
+          git grep -n -C 30 'DiscardForOrigin' -- PKHeX.Core/Legality/Evolutions
+          git grep -n -C 15 'IsDiscardRequired' -- PKHeX.Core/Legality/Evolutions || true
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CBoxAudit/CBoxAudit.csproj -c Release -r linux-x64 --self-contained true -o publish
+      - name: Compare independent template probes and full legality report
+        run: |
+          for n in 1 2 3; do
+            ./publish/CBoxAudit za-form8-audit --blank audit/run-$n
+            cat audit/run-$n/summary.json
+            cat audit/run-$n/match-stages.tsv
+            awk -F '\t' 'NR==1 || $3==8' audit/run-$n/evolution-probe.tsv
+            awk -F '\t' 'NR==1 || $2==8' audit/run-$n/ability-stages.tsv
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CBOX-V34-Origin-discard
+          path: audit/
+          retention-days: 7
