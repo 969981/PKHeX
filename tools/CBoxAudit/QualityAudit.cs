@@ -1,0 +1,104 @@
+using PKHeX.Core;
+using System.Text.Json;
+
+internal static class QualityAudit
+{
+    static int IV(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
+    static int EV(PKM p)=>p.EV_HP+p.EV_ATK+p.EV_DEF+p.EV_SPA+p.EV_SPD+p.EV_SPE;
+    static bool Classified(string file)=>file.Split(Path.DirectorySeparatorChar).Any(x=>x is "A-Normal" or "B-Shiny" or "B-PendingLock" or "E-Alpha" or "F-NonAlpha");
+    static string Read(PKM p,string name)=>p.GetType().GetProperty(name)?.GetValue(p)?.ToString()??"NA";
+    static bool Same(PKM p, PKM q)=>p.Species==q.Species&&p.Form==q.Form&&p.Gender==q.Gender&&p.IsShiny==q.IsShiny&&p.Version==q.Version&&p.ID32==q.ID32&&p.OriginalTrainerName==q.OriginalTrainerName&&p.PID==q.PID&&p.EncryptionConstant==q.EncryptionConstant&&IV(p)==IV(q)&&p.Nature==q.Nature;
+    static bool Valid(PKM p,EntityContext ctx)
+    {
+        p.RefreshChecksum();
+        if(!new LegalityAnalysis(p).Valid)return false;
+        var b=new byte[p.SIZE_PARTY];p.WriteDecryptedDataParty(b);
+        var q=EntityFormat.GetFromBytes(b.ToArray(),ctx);
+        if(q is null||!q.ChecksumValid||!new LegalityAnalysis(q).Valid)return false;
+        var b2=new byte[q.SIZE_PARTY];q.WriteDecryptedDataParty(b2);
+        return b.SequenceEqual(b2);
+    }
+    public static int Run(string game,string input,string output)
+    {
+        var v=Enum.Parse<GameVersion>(game);
+        var save=BlankSaveFile.Get(v,"CBOX",LanguageID.English);
+        EncounterEvent.RefreshMGDB();
+        Directory.CreateDirectory(output);
+        var targets=new HashSet<(ushort,byte)>();
+        for(ushort s=1;s<=save.MaxSpeciesID;s++)
+        {
+            if(!save.Personal.IsSpeciesInGame(s))continue;
+            for(byte f=0;f<save.Personal[s].FormCount;f++)
+                if(save.Personal.IsPresentInGame(s,f)&&!FormInfo.IsLordForm(s,f,save.Context)&&!FormInfo.IsBattleOnlyForm(s,f,save.Generation)&&!FormInfo.IsFusedForm(s,f,save.Generation))targets.Add((s,f));
+        }
+        var pool=new Dictionary<(ushort,byte),List<PKM>>();
+        int files=0,invalid=0,shiny=0,normal=0,missing=0,six=0,shiny6=0,selectedValid=0,modified=0,fixedSources=0;
+        var attempted=new Dictionary<string,int>();var accepted=new Dictionary<string,int>();var rejected=new Dictionary<string,int>();
+        void Count(Dictionary<string,int> d,string key)=>d[key]=d.GetValueOrDefault(key)+1;
+        foreach(var file in Directory.EnumerateFiles(input,"*",SearchOption.AllDirectories).Order())
+        {
+            if(!Classified(file)||Path.GetExtension(file).ToLowerInvariant() is not (".pb7" or ".pb8" or ".pk8" or ".pk9" or ".pa8" or ".pa9"))continue;
+            files++;
+            try{
+                var p=EntityFormat.GetFromBytes(File.ReadAllBytes(file),save.Context);
+                if(p is null||p.GetType()!=save.PKMType||!p.ChecksumValid||p.IsEgg||!targets.Contains((p.Species,p.Form))||!Valid(p,save.Context)){invalid++;continue;}
+                if(!pool.TryGetValue((p.Species,p.Form),out var a))pool[(p.Species,p.Form)]=a=[];
+                a.Add(p);
+            }catch(Exception){invalid++;}
+        }
+        if(files==0)throw new IOException("No classified candidates");
+        using var log=new StreamWriter(Path.Combine(output,"selected-quality.tsv"));
+        log.WriteLine("Species\tForm\tColorStatus\tIVTotal\tLevel\tOrigin\tNature\tMoves\tRelearn\tEVTotal\tAVTotal\tGVEffective\tDynamax\tGmax\tTera\tHeldItem\tOTMemory\tHTMemory\tAcceptedEdits\tRejectedEdits");
+        foreach(var k in targets.OrderBy(x=>x.Item1).ThenBy(x=>x.Item2))
+        {
+            if(!pool.TryGetValue(k,out var a)){missing++;log.WriteLine($"{k.Item1}\t{k.Item2}\tMISSING");continue;}
+            var p=a.OrderByDescending(x=>x.IsShiny).ThenByDescending(IV).ThenBy(x=>x.CurrentLevel).ThenByDescending(x=>x.Version==v).First().Clone();
+            if(p.IsShiny){shiny++;if(IV(p)==186)shiny6++;}else normal++;
+            if(IV(p)==186)six++;
+            var before=p.Clone();var enc=new LegalityAnalysis(p).EncounterOriginal;
+            var ok=new List<string>();var bad=new List<string>();
+            void Try(string name,Action<PKM> change)
+            {
+                Count(attempted,name);
+                var q=p.Clone();
+                try{
+                    change(q);q.ResetPartyStats();
+                    if(Same(before,q)&&Valid(q,save.Context)&&Equals(enc,new LegalityAnalysis(q).EncounterOriginal)){
+                        p=q;ok.Add(name);Count(accepted,name);return;
+                    }
+                }catch(Exception){}
+                bad.Add(name);Count(rejected,name);
+            }
+            if(enc is MysteryGift or IFixedTrainer {IsFixedTrainer:true})fixedSources++;
+            else
+            {
+                if(p is IAwakened)Try("AV200",q=>((IAwakened)q).AwakeningMaximize());
+                if(p is IGanbaru)Try("GV10",q=>{
+                    var g=(IGanbaru)q;
+                    g.GV_HP=(byte)(10-GanbaruExtensions.GetBias(q.IV_HP));g.GV_ATK=(byte)(10-GanbaruExtensions.GetBias(q.IV_ATK));
+                    g.GV_DEF=(byte)(10-GanbaruExtensions.GetBias(q.IV_DEF));g.GV_SPA=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPA));
+                    g.GV_SPD=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPD));g.GV_SPE=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPE));
+                });
+                if(p is IDynamaxLevel)Try("Dynamax10",q=>((IDynamaxLevel)q).DynamaxLevel=10);
+                if(p is IGigantamax)Try("Gmax",q=>((IGigantamax)q).CanGigantamax=true);
+                if(p is ITeraType && TeraTypeUtil.CanChangeTeraType(p.Species))
+                    Try("STABTera",q=>((ITeraType)q).SetTeraType(TeraTypeUtil.GetTeraTypeImport(q.PersonalInfo.Type1,q.PersonalInfo.Type2)));
+                if(save.Context is EntityContext.Gen8 or EntityContext.Gen8b or EntityContext.Gen9 or EntityContext.Gen9a)
+                    Try("EV510RoleHeuristic",q=>{
+                        var pi=q.PersonalInfo;
+                        q.EV_HP=q.EV_ATK=q.EV_DEF=q.EV_SPA=q.EV_SPD=q.EV_SPE=0;
+                        if(pi.ATK>=pi.SPA)q.EV_ATK=252;else q.EV_SPA=252;
+                        if(pi.SPE>=75){q.EV_SPE=252;q.EV_HP=6;}else{q.EV_HP=252;q.EV_DEF=6;}
+                    });
+            }
+            if(!Valid(p,save.Context)||!Same(before,p))throw new InvalidOperationException("Selected readback failed");
+            selectedValid++;if(ok.Count>0)modified++;
+            string av=p is IAwakened aw?aw.AwakeningSum().ToString():"NA";
+            string gv=p is IGanbaru g?string.Join(",",g.GV_HP+GanbaruExtensions.GetBias(p.IV_HP),g.GV_ATK+GanbaruExtensions.GetBias(p.IV_ATK),g.GV_DEF+GanbaruExtensions.GetBias(p.IV_DEF),g.GV_SPA+GanbaruExtensions.GetBias(p.IV_SPA),g.GV_SPD+GanbaruExtensions.GetBias(p.IV_SPD),g.GV_SPE+GanbaruExtensions.GetBias(p.IV_SPE)):"NA";
+            log.WriteLine(string.Join("\t",new object[]{k.Item1,k.Item2,p.IsShiny?"SHINY":"NORMAL_LOCK_UNPROVEN",IV(p),p.CurrentLevel,p.Version,p.Nature,$"{p.Move1},{p.Move2},{p.Move3},{p.Move4}",$"{p.RelearnMove1},{p.RelearnMove2},{p.RelearnMove3},{p.RelearnMove4}",EV(p),av,gv,Read(p,"DynamaxLevel"),Read(p,"CanGigantamax"),Read(p,"TeraType"),p.HeldItem,Read(p,"OriginalTrainerMemory"),Read(p,"HandlingTrainerMemory"),string.Join(",",ok),string.Join(",",bad)}));
+        }
+        if(shiny+normal+missing!=targets.Count)throw new InvalidOperationException("Target count invariant");
+        var json=JsonSerializer.Serialize(new {game,targets=targets.Count,files,invalid,shiny,normal_only_unproven=normal,missing,selected_true6v=six,selected_shiny_true6v=shiny6,selected_valid_readback=selectedValid,selected_with_accepted_edits=modified,fixed_sources_preserved=fixedSources,attempted,accepted,rejected,final_ready=false,limitation="Merged real historical and neutral proof candidate files. Trial edits in memory only, no PKM export; accepted edits not necessarily changes or optimal competitive sets. No lock proof, no gender/argument completeness, no actual customer save writes. Source OT identity not changed."},new JsonSerializerOptions{WriteIndented=true});
+        File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
+    }
+}
