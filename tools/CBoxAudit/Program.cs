@@ -1,0 +1,70 @@
+using PKHeX.Core;
+using System.Text.Json;
+using System.Security.Cryptography;
+
+if(args.Length != 1) return 2;
+var root = args[0];
+Directory.CreateDirectory(root);
+EncounterEvent.RefreshMGDB();
+var cards = EncounterEvent.GetAllEvents().ToArray();
+GameVersion[] games = [GameVersion.GE,GameVersion.GP,GameVersion.BD,GameVersion.SP,GameVersion.SW,GameVersion.SH,GameVersion.SL,GameVersion.VL,GameVersion.PLA,GameVersion.ZA];
+var summary = new List<object>();
+foreach(var version in games)
+{
+    // Blank save used solely for personal table and native format introspection.
+    var save = BlankSaveFile.Get(version,"CBOX",LanguageID.English);
+    var dir=Path.Combine(root,version.ToString());
+    Directory.CreateDirectory(dir);
+    var targets=new HashSet<(ushort,byte)>();
+    using(var t=new StreamWriter(Path.Combine(dir,"forms.tsv")))
+    {
+        t.WriteLine("Species\tForm\tShinyStatus\tGenderVariantReview");
+        for(ushort species=1;species<=save.MaxSpeciesID;species++)
+        {
+            if(!save.Personal.IsSpeciesInGame(species)) continue;
+            for(byte form=0;form<save.Personal[species].FormCount;form++)
+            {
+                if(!save.Personal.IsPresentInGame(species,form)) continue;
+                if(FormInfo.IsLordForm(species,form,save.Context) || FormInfo.IsBattleOnlyForm(species,form,save.Generation) || FormInfo.IsFusedForm(species,form,save.Generation)) continue;
+                if(targets.Add((species,form))) t.WriteLine($"{species}\t{form}\tUNRESOLVED\tREVIEW");
+            }
+        }
+    }
+    if(targets.Count==0) throw new InvalidOperationException($"Empty target table: {version}");
+    var eventCount=0; var homeCount=0; var nativeCount=0; var scopeReview=0;
+    using(var t=new StreamWriter(Path.Combine(dir,"event-cards.tsv")))
+    {
+        t.WriteLine("Index\tCardType\tCardID\tSpecies\tForm\tOriginVersion\tScope\tStatus");
+        for(int i=0;i<cards.Length;i++)
+        {
+            var g=cards[i];
+            if(!g.IsEntity || g.Species==0) continue;
+            string? scope=null;
+            if(version is GameVersion.SW or GameVersion.SH && g is WC8 w8)
+            {
+                if(w8.IsHOMEGift)
+                {
+                    if(targets.Contains((g.Species,g.Form))) scope="HOME_COMPATIBILITY_REVIEW";
+                }
+                else if(w8.CanBeReceivedByVersion(version)) scope="NATIVE";
+            }
+            else if(version is GameVersion.SL or GameVersion.VL && g is WC9 w9 && !w9.IsHOMEGift)
+            {
+                if(w9.RestrictVersion is 0 or 3 || (w9.RestrictVersion==1 && version==GameVersion.SL) || (w9.RestrictVersion==2 && version==GameVersion.VL)) scope="NATIVE";
+            }
+            else if(version==GameVersion.ZA && g is WA9 a9 && !a9.IsHOMEGift) scope="NATIVE";
+            if(scope is null) continue;
+            if(scope=="NATIVE") nativeCount++;
+            else homeCount++;
+            if(!targets.Contains((g.Species,g.Form))) scopeReview++;
+            eventCount++;
+            t.WriteLine($"{i}\t{g.GetType().Name}\t{g.CardID}\t{g.Species}\t{g.Form}\t{g.Version}\t{scope}\t{(targets.Contains((g.Species,g.Form))?"CARD_CANDIDATE_NOT_VERIFIED":"FORM_SCOPE_REVIEW")}");
+        }
+    }
+    if(version is GameVersion.GE or GameVersion.GP or GameVersion.BD or GameVersion.SP or GameVersion.PLA && eventCount!=0) throw new InvalidOperationException("Unexpected gift scope");
+    if(version is GameVersion.SL or GameVersion.VL or GameVersion.ZA && homeCount!=0) throw new InvalidOperationException("HOME scope violation");
+    summary.Add(new {game=version.ToString(),species=targets.Select(x=>x.Item1).Distinct().Count(),personal_form_candidates=targets.Count,native_card_candidates=nativeCount,home_card_review=homeCount,event_form_review=scopeReview,verified_individuals=0,shiny_lock_proof="pending",gender_form_audit="pending",coverage_status="provisional"});
+}
+File.WriteAllText(Path.Combine(root,"summary.json"),JsonSerializer.Serialize(summary,new JsonSerializerOptions{WriteIndented=true}));
+Console.WriteLine(File.ReadAllText(Path.Combine(root,"summary.json")));
+return 0;

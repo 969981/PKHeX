@@ -1,0 +1,33 @@
+name: CBOX V0.2 - PKHeX baseline and event scope
+on:
+  push:
+    branches: [ci/cbox-v02]
+    paths:
+      - 'tools/CBoxAudit/**'
+      - '.github/workflows/cbox-v02.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build real PKHeX.Core and CBOX audit
+        run: dotnet build tools/CBoxAudit/CBoxAudit.csproj -c Release
+      - name: Enumerate ten version baselines
+        run: dotnet run --no-build --project tools/CBoxAudit/CBoxAudit.csproj -c Release -- output
+      - name: Summary
+        run: cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: CBOX-V02-baseline
+          path: output/
+          retention-days: 7
