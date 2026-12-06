@@ -16,6 +16,8 @@ internal static class ZAVivillonAudit
         var q=save.BlankPKM;q.Species=665;q.Form=8;q.CurrentLevel=100;q.Gender=0;
         var gifts=EncounterMovesetGenerator.GenerateEncounters(q,tr,Array.Empty<ushort>(),save.Version).OfType<EncounterGift9a>().Where(e=>e.Species==665&&e.Form==8).Distinct().ToArray();
         int originValid=0,evolvedValid=0,probes=0;
+        using var chainlog=new StreamWriter(Path.Combine(output,"match-stages.tsv"));
+        chainlog.WriteLine("Form\tLevel\tDiscard\tChain\tGiftInPossible\tExactMatch\tRating\tGiftInMatched");
         using(var log=new StreamWriter(Path.Combine(output,"evolution-probe.tsv"))){
             log.WriteLine("OriginLocation\tOriginForm\tTargetForm\tLevel\tOriginalValid\tEvolvedValid\tMatchedSpecies\tMatchedForm\tMatchType\tReport");
             foreach(var e in gifts){
@@ -24,6 +26,18 @@ internal static class ZAVivillonAudit
                     if(!save.Personal.IsPresentInGame(666,f))continue;
                     var r=(PA9)p.Clone();r.Species=666;r.Form=f;r.CurrentLevel=lv;r.Nickname=SpeciesName.GetSpeciesNameGeneration(666,r.Language,r.Generation);r.IsNicknamed=false;r.RefreshAbility(r.AbilityNumber==2?1:0);r.SetMoveset();r.SetPlusFlags(r.PersonalInfo,PlusRecordApplicatorOption.LegalCurrentTM);r.HealPP();r.ResetPartyStats();r.RefreshChecksum();
                     var a=new LegalityAnalysis(r);probes++;if(a.Valid)evolvedValid++;
+                    if(f==8){
+                        var origin=new EvolutionOrigin(r.Species,r.Context,r.Generation,r.MetLevel,r.CurrentLevel);
+                        foreach(bool discard in new[]{false,true}){
+                            var chain=EvolutionChain.GetOriginChain(r,origin,discard:discard);
+                            var evo=chain.FirstOrDefault(x=>x.Species==665);
+                            var possible=EncounterMovesetGenerator.GenerateEncounters(r,tr,Array.Empty<ushort>(),save.Version).Any(x=>Equals(x,e));
+                            bool exact=evo.Species==665&&e.IsMatchExact(r,evo);
+                            var rating=exact?e.GetMatchRating(r).ToString():"NOT_EXACT";
+                            bool matched=false;foreach(var x in new EncounterEnumerator9a(r,chain))if(Equals(x.Encounter,e))matched=true;
+                            chainlog.WriteLine($"{f}\t{lv}\t{discard}\t{string.Join(",",chain.Select(x=>$"{x.Species}/{x.Form}/{x.LevelMin}-{x.LevelMax}"))}\t{possible}\t{exact}\t{rating}\t{matched}");
+                        }
+                    }
                     log.WriteLine($"{e.Location}\t{e.Form}\t{f}\t{lv}\t{valid}\t{a.Valid}\t{a.EncounterOriginal.Species}\t{a.EncounterOriginal.Form}\t{a.EncounterOriginal.GetType().Name}\t{a.Report().Replace('\t',' ').Replace('\n',' ').Replace('\r',' ')}");
                 }
             }
