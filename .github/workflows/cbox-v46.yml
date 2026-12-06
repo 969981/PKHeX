@@ -1,8 +1,8 @@
-name: CBOX V4.6 - joint max size constraints
+name: CBOX V4.7 - cross-round seed uniqueness and ZA joint constraints
 on:
   push:
     branches: [ci/cbox-v02]
-    paths: ['.github/workflows/cbox-v46.yml', 'tools/CBoxAudit/MaxSizeConstraint.cs']
+    paths: ['.github/workflows/cbox-v46.yml', 'tools/CBoxAudit/MaxSizeConstraint.cs', 'tools/CBoxAudit/NativeSizeSeedAudit.cs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +23,6 @@ jobs:
           jq -e '.giftTemplates == 1 and .originValid == 1 and .retainedValid == 3 and .targetFormValid == 0' audit/summary.json
       - uses: actions/upload-artifact@v4
         with:
-          name: CBOX-V46-Linux-x64
+          name: CBOX-V47-Linux-x64
           path: publish/
           retention-days: 7
