@@ -68,22 +68,29 @@ foreach(var group in cards.GroupBy(Key)){
 var baseBytes=s.Clone().Write().ToArray();
 foreach(var group in entries.Where(x=>!x.P.IsEgg).GroupBy(x=>(x.P.Species,x.P.Form,x.P.Gender,x.P.IsShiny,Alpha:x.P is IAlphaReadOnly a&&a.IsAlpha))){
  var x=group.First();var p=x.P;
- string status="UNASSESSED";bool? exact=null;bool? registerChanges=null;
+ string status="UNASSESSED";bool? exact=null;bool? registerChanges=null;object? flagDetails=null;
  if(s is SAV8SWSH sw){
  if(!sw.Zukan.GetEntry(p.Species,out _))status="OUTSIDE_REGIONAL_DEX";
  else{byte form=p.Form;if(p.Species==869)form=(byte)(form*7+((PK8)p).FormArgument);int region=(p.Gender&1)|(p.IsShiny?2:0);exact=sw.Zukan.GetSeenRegion(p.Species,form,region)&&sw.GetCaught(p.Species);status=exact==true?"FORM_FLAG_PRESENT":"FORM_FLAG_MISSING";}
  }else if(s is SAV9SV sv){
+ if(sv.Zukan.GetRevision()!=0){
  var e=sv.Zukan.DexKitakami.Get(p.Species);
- var old=sv.Zukan.DexPaldea.Get(p.Species);
- if(sv.SaveRevision>0){exact=e.GetObtainedForm(p.Form)&&e.GetSeenForm(p.Form)&&e.GetIsModelSeen(p.IsShiny)&&e.GetLanguageFlag(p.Language);}
- else{exact=old.IsCaught&&old.GetIsFormSeen(p.Form)&&(!p.IsShiny||old.GetSeenIsShiny())&&old.GetLanguageFlag(p.Language);}
+ bool obtained=e.GetObtainedForm(p.Form),seen=e.GetSeenForm(p.Form),model=e.GetIsModelSeen(p.IsShiny),lang=e.GetLanguageFlag(p.Language);
+ exact=obtained&&seen&&(!p.IsShiny||model);
+ flagDetails=new{obtained,seen,model,lang,mode=sv.Zukan.GetRevision(),regionIndex=sv.Zukan.GetDexIndex(p.Species).Index};
+ }else{
+ var e=sv.Zukan.DexPaldea.Get(p.Species);
+ bool obtained=e.IsCaught,seen=e.GetIsFormSeen(p.Form),model=!p.IsShiny||e.GetSeenIsShiny(),lang=e.GetLanguageFlag(p.Language);
+ exact=obtained&&seen&&model;
+ flagDetails=new{obtained,seen,model,lang,mode=sv.Zukan.GetRevision(),regionIndex=sv.Zukan.GetDexIndex(p.Species).Index};
+ }
  status=exact==true?"SV_FORM_FLAGS_PRESENT":"SV_FORM_FLAGS_REVIEW";
  }else if(s is SAV8LA la){
  exact=la.PokedexSave.HasAnyPokeObtainFlags(p.Species,p.Form);status=exact==true?"FORM_OBTAIN_FLAG_PRESENT":"FORM_OBTAIN_FLAG_MISSING";
  }else{
  try{var trial=s.Clone();trial.SetBoxSlotAtIndex(p.Clone(),x.Slot,EntityImportSettings.FromFlags(EntityImportFlags.Dex));registerChanges=!baseBytes.SequenceEqual(trial.Write().ToArray());status=registerChanges==true?"REGISTRATION_REPLAY_CHANGES_BYTES":"REGISTRATION_REPLAY_NO_CHANGE";}catch(Exception ex){status="REPLAY_ERROR:"+ex.Message;}
  }
- dex.Add(new{species=p.Species,form=p.Form,gender=p.Gender,shiny=p.IsShiny,alpha=group.Key.Alpha,count=group.Count(),slot=x.Slot,caught=s.GetCaught(p.Species),exact,registerChanges,status});
+ dex.Add(new{species=p.Species,form=p.Form,gender=p.Gender,shiny=p.IsShiny,alpha=group.Key.Alpha,count=group.Count(),slot=x.Slot,caught=s.GetCaught(p.Species),exact,registerChanges,status,flagDetails});
 }
 if(!raw.SequenceEqual(File.ReadAllBytes(input)))throw new IOException("Input changed");
 File.WriteAllText(Path.Combine(output,"coverage-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),sha256=Hash(raw),entries=entries.Length,legend,cardRows,dex,discrepancies},new JsonSerializerOptions{WriteIndented=true}));
