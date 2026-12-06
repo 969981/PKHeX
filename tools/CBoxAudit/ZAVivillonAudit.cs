@@ -15,7 +15,9 @@ internal static class ZAVivillonAudit
         }
         var q=save.BlankPKM;q.Species=665;q.Form=8;q.CurrentLevel=100;q.Gender=0;
         var gifts=EncounterMovesetGenerator.GenerateEncounters(q,tr,Array.Empty<ushort>(),save.Version).OfType<EncounterGift9a>().Where(e=>e.Species==665&&e.Form==8).Distinct().ToArray();
-        int originValid=0,evolvedValid=0,probes=0,targetFormValid=0;
+        int originValid=0,evolvedValid=0,probes=0,targetFormValid=0,retainedProbes=0,retainedValid=0;
+        using var retained=new StreamWriter(Path.Combine(output,"retained-ability.tsv"));
+        retained.WriteLine("Form\tLevel\tOriginAbility\tCurrentAbility\tSlot\tOriginMatch\tSeedResult\tValid\tEncounterType\tReport");
         using var abilities=new StreamWriter(Path.Combine(output,"ability-stages.tsv"));
         abilities.WriteLine("OriginLocation\tTargetForm\tLevel\tOriginAbility\tOriginSlot\tEvolvedAbility\tEvolvedSlot\tOriginSeedResult\tEvolvedSeedResult\tSameSeed\tEvolvedValid");
         using var chainlog=new StreamWriter(Path.Combine(output,"match-stages.tsv"));
@@ -31,6 +33,13 @@ internal static class ZAVivillonAudit
                     var originSeedResult=e.TryGetSeed(p,out ulong originSeed);var evolvedSeedResult=e.TryGetSeed(r,out ulong evolvedSeed);
                     abilities.WriteLine($"{e.Location}\t{f}\t{lv}\t{p.Ability}\t{p.AbilityNumber}\t{r.Ability}\t{r.AbilityNumber}\t{originSeedResult}\t{evolvedSeedResult}\t{originSeedResult==SeedCorrelationResult.Success&&evolvedSeedResult==SeedCorrelationResult.Success&&originSeed==evolvedSeed}\t{a.Valid}");
                     if(f==8){
+                        // Diagnostic only: compare native raw-field retention against refreshed current-species ability.
+                        var raw=(PA9)r.Clone();raw.Ability=p.Ability;raw.AbilityNumber=p.AbilityNumber;raw.RefreshChecksum();
+                        var ra=new LegalityAnalysis(raw);retainedProbes++;if(ra.Valid)retainedValid++;
+                        var rawOrigin=new EvolutionOrigin(raw.Species,raw.Context,raw.Generation,raw.MetLevel,raw.CurrentLevel);
+                        var rawChain=EvolutionChain.GetOriginChain(raw,rawOrigin,discard:true);
+                        bool rawMatch=false;foreach(var m in new EncounterEnumerator9a(raw,rawChain))if(Equals(m.Encounter,e))rawMatch=true;
+                        retained.WriteLine($"{f}\t{lv}\t{p.Ability}\t{raw.Ability}\t{raw.AbilityNumber}\t{rawMatch}\t{e.TryGetSeed(raw,out _)}\t{ra.Valid}\t{ra.EncounterOriginal.GetType().Name}\t{ra.Report().Replace('\t',' ').Replace('\n',' ').Replace('\r',' ')}");
                         var origin=new EvolutionOrigin(r.Species,r.Context,r.Generation,r.MetLevel,r.CurrentLevel);
                         foreach(bool discard in new[]{false,true}){
                             var chain=EvolutionChain.GetOriginChain(r,origin,discard:discard);
@@ -47,6 +56,6 @@ internal static class ZAVivillonAudit
             }
         }
         if(!synthetic&&!File.ReadAllBytes(path).SequenceEqual(bytes))throw new IOException("Original modified");
-        var json=JsonSerializer.Serialize(new{giftTemplates=gifts.Length,originValid,probes,evolvedValid,targetFormValid,synthetic,limitation="Read-only native resource lineage and evolution probes; no modified legality, no save writes."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
+        var json=JsonSerializer.Serialize(new{giftTemplates=gifts.Length,originValid,probes,evolvedValid,targetFormValid,retainedProbes,retainedValid,synthetic,limitation="Read-only native resource lineage and evolution probes; no modified legality, no save writes."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 }
