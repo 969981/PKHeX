@@ -2,7 +2,7 @@ name: CBOX V4.4 - training refinement
 on:
   push:
     branches: [ci/cbox-v02]
-    paths: ['.github/workflows/cbox-v44.yml']
+    paths: ['.github/workflows/cbox-v44.yml', 'tools/CBoxAudit/TrainingSizeAudit.cs']
   workflow_dispatch:
 permissions:
   contents: read
