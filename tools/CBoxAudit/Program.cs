@@ -2,6 +2,7 @@ using PKHeX.Core;
 using System.Text.Json;
 using System.Security.Cryptography;
 
+if(args.Length == 3 && args[0] == "final-quality-audit") return FinalQualityAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "dex-flag-refine") return DexFlagRefine.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "za-fixed-iv-audit") return ZAFixedIVSourceAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "za-form8-audit") return ZAVivillonAudit.Run(args[1],args[2]);
