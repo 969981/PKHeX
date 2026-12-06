@@ -1,0 +1,27 @@
+name: CSAVE V0.7 - publish native gift scope recovery
+on:
+  push:
+    branches: [ci/csave-v01]
+    paths: ['.github/workflows/csave-scope-v07.yml','tools/CSaveScope/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: |
+          cp tools/CBoxAudit/CBoxAudit.csproj tools/CSaveScope/CSaveScope.csproj
+          dotnet publish tools/CSaveScope/CSaveScope.csproj -c Release -r linux-x64 --self-contained true -o publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CSAVE-Scope-V07-Linux
+          path: publish/
+          retention-days: 7
