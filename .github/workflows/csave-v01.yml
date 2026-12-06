@@ -1,0 +1,75 @@
+name: CSAVE V0.1 - opening roster and maximum size legality
+on:
+  push:
+    branches: [ci/csave-v01]
+    paths: ['.github/workflows/csave-v01.yml','tools/CSaveAudit/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {game: GE, run: 46801696414, artifact: Cindy-Switch-NativeV2-GE-max-CANDIDATES}
+          - {game: GP, run: 46801696414, artifact: Cindy-Switch-NativeV2-GP-max-CANDIDATES}
+          - {game: BD, run: 46800463350, artifact: Cindy-Switch-Wave2-BD-max-CANDIDATES}
+          - {game: SP, run: 46800463350, artifact: Cindy-Switch-Wave2-SP-max-CANDIDATES}
+          - {game: SW, run: 46800463350, artifact: Cindy-Switch-Wave2-SW-max-CANDIDATES}
+          - {game: SH, run: 46800463350, artifact: Cindy-Switch-Wave2-SH-max-CANDIDATES}
+          - {game: SL, run: 46800463350, artifact: Cindy-Switch-Wave2-SL-max-CANDIDATES}
+          - {game: VL, run: 46800463350, artifact: Cindy-Switch-Wave2-VL-max-CANDIDATES}
+          - {game: PLA, run: 46798669506, artifact: Cindy-Switch-V1-PLA-max-CANDIDATES}
+          - {game: ZA, run: 46803747617, artifact: Cindy-Switch-AlphaV1-ZA-nonalpha-max-CANDIDATES}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build audit CLI
+        run: |
+          cp tools/CBoxAudit/CBoxAudit.csproj tools/CSaveAudit/CSaveAudit.csproj
+          dotnet build tools/CSaveAudit/CSaveAudit.csproj -c Release
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: source/base
+      - uses: actions/download-artifact@v4
+        if: matrix.game == 'GE' || matrix.game == 'GP'
+        with:
+          name: Cindy-Switch-NativeV2-${{ matrix.game }}-low-CANDIDATES
+          run-id: 46801696414
+          github-token: ${{ github.token }}
+          path: source/low
+      - uses: actions/download-artifact@v4
+        if: matrix.game == 'PLA'
+        with:
+          pattern: Cindy-Switch-AlphaV1-PLA-*-CANDIDATES
+          run-id: 46803747617
+          github-token: ${{ github.token }}
+          path: source/alpha
+      - uses: actions/download-artifact@v4
+        if: matrix.game == 'ZA'
+        with:
+          name: Cindy-Switch-AlphaV1-ZA-alpha-max-CANDIDATES
+          run-id: 46803747617
+          github-token: ${{ github.token }}
+          path: source/alpha
+      - name: Run PKHeX candidate and size audit
+        run: |
+          dotnet run --no-build --project tools/CSaveAudit/CSaveAudit.csproj -c Release -- ${{ matrix.game }} source output
+          cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: CSAVE-V01-${{ matrix.game }}-candidates
+          path: output/
+          retention-days: 7
