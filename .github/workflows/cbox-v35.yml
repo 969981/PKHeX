@@ -1,0 +1,32 @@
+name: CBOX V3.5 - Native ability retention
+on:
+  push:
+    branches: [ci/cbox-v02]
+    paths: ['.github/workflows/cbox-v35.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CBoxAudit/CBoxAudit.csproj -c Release -r linux-x64 --self-contained true -o publish
+      - name: Compare native ability retention and current-species refresh
+        run: |
+          for n in $(seq 1 8); do
+            ./publish/CBoxAudit za-form8-audit --blank audit/run-$n
+            cat audit/run-$n/retained-ability.tsv
+            awk -F '\t' 'NR==1 || $3==8' audit/run-$n/evolution-probe.tsv
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CBOX-V35-Native-ability-retention
+          path: audit/
+          retention-days: 7
