@@ -22,10 +22,10 @@ bool Scope(MysteryGift g){
  _=>false};
 }
 
-bool Native(PKM p)=>new LegalityAnalysis(p).EncounterOriginal is MysteryGift g&&Scope(g)&&!HomeTrackerUtil.IsRequired(g,s.Context);
+bool Native(PKM p)=>new LegalityAnalysis(p).EncounterOriginal is MysteryGift g&&Scope(g)&&(s.Context==EntityContext.Gen7b||!HomeTrackerUtil.IsRequired(g,s.Context));
 bool Tracker(PKM p)=>p is IHomeTrack{HasTracker:true};
 var cards=EncounterEvent.GetAllEvents().Where(g=>g.IsEntity&&g.Species!=0).ToArray();
-var native=cards.Where(g=>Scope(g)&&!HomeTrackerUtil.IsRequired(g,s.Context)&&s.Personal.IsPresentInGame(g.Species,g.Form)).ToArray();
+var native=cards.Where(g=>Scope(g)&&(s.Context==EntityContext.Gen7b||!HomeTrackerUtil.IsRequired(g,s.Context))&&s.Personal.IsPresentInGame(g.Species,g.Form)).ToArray();
 var all=Enumerable.Range(0,s.SlotCount).Where(i=>s.GetBoxSlotAtIndex(i).Species!=0).ToArray();
 var existing=all.Select(i=>(slot:i,p:s.GetBoxSlotAtIndex(i))).Where(x=>new LegalityAnalysis(x.p).EncounterOriginal is MysteryGift).Select(x=>new{slot=x.slot,species=x.p.Species,form=x.p.Form,card=((MysteryGift)new LegalityAnalysis(x.p).EncounterOriginal).CardID,origin=x.p.Version.ToString(),native=Native(x.p),tracker=Tracker(x.p),valid=Valid(x.p),shiny=x.p.IsShiny,iv=IV(x.p)}).ToArray();
 if(existing.Any(x=>!x.native||!x.valid))throw new IOException("Existing gift scope failed");
