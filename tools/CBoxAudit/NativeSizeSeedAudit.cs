@@ -16,6 +16,10 @@ internal static class NativeSizeSeedAudit
         using var detail=new StreamWriter(Path.Combine(output,"max-hits.tsv"));detail.WriteLine("Slot\tSpecies\tSeed\tCorrelation\tOldGender\tNewGender\tOldAbility\tNewAbility\tOldSlot\tNewSlot\tPreserved\tSeedVerified\tLegal\tSameEncounter\tReport");
         int occupied=0,targets=0,unsupported=0,fixedIV=0,fixedSource=0,fullHits=0,maxHits=0,verified=0,model=0,failed=0;
         long trials=0;var used=new HashSet<ulong>();
+        var excluded=Environment.GetEnvironmentVariable("CBOX_SIZE_EXCLUDED_SEEDS");
+        if(!string.IsNullOrEmpty(excluded))foreach(var line in File.ReadLines(excluded)){if(!string.IsNullOrWhiteSpace(line))used.Add(Convert.ToUInt64(line.Trim(),16));}
+        int excludedCount=used.Count;
+        ulong salt=ulong.TryParse(Environment.GetEnvironmentVariable("CBOX_SIZE_SALT"),out var saltValue)?saltValue:0;
         using var log=new StreamWriter(Path.Combine(output,"native-size.tsv"));
         log.WriteLine("Slot\tSpecies\tForm\tShiny\tIV\tScaleBefore\tSource\tCorrelation\tAttempts\tSeed\tScaleAfter\tStatus\tReason");
         for(int i=0;i<save.SlotCount;i++){
@@ -30,7 +34,7 @@ internal static class NativeSizeSeedAudit
             if(e is not (EncounterSlot8a or EncounterSlot9a or EncounterStatic9a or EncounterGift9a)){unsupported++;Log("UNSUPPORTED","Native generator not implemented for this encounter");continue;}
             targets++;
             var crit=EncounterCriteria.Unrestricted with {Shiny=old.IsShiny?Shiny.Always:Shiny.Never,IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
-            var stream=new Xoroshiro128Plus(0xA3155EEDUL+(ulong)i);
+            var stream=new Xoroshiro128Plus((0xA3155EEDUL+(ulong)i)^salt);
             int attempts=0;bool success=false;string why="No matching candidate in budget";
             if(old is PA8 origin&&e is EncounterSlot8a wild){
                 byte rolls=(byte)(7+(wild.Type.ToString()=="MassOutbreakMassive"?12:wild.Type.ToString()=="MassOutbreakRegular"?25:0));
@@ -67,7 +71,14 @@ internal static class NativeSizeSeedAudit
                     if(param.Correlation==LumioseCorrelation.Normal&&!param.IVs.IsSpecified&&param.FlawlessIVs<6){
                         int first=3;if(param.Shiny==Shiny.Random)first+=old.IsShiny?j%param.RollCount:param.RollCount-1;
                         int extra=param.FlawlessIVs==0?0:param.FlawlessIVs+(j/Math.Max(1,(int)param.RollCount))%12;
-                        if(!LAReverse6V.TrySample(first+extra,seed,out seed,6-param.FlawlessIVs))continue;
+                        if(joint&&param.SizeType==SizeType9.RANDOM){
+                            int count=6-param.FlawlessIVs,ivStart=first+extra;
+                            int abilityDraw=param.Ability is AbilityPermission.Any12 or AbilityPermission.Any12H?1:0;
+                            int genderDraw=param.GenderRatio is PersonalInfo.RatioMagicGenderless or PersonalInfo.RatioMagicFemale or PersonalInfo.RatioMagicMale?0:1;
+                            int natureDraw=param.Nature.IsFixed?0:1;
+                            int shift=(int)((seed>>8)&3),carry=(int)(seed&7);
+                            if(!MaxSizeConstraint.TrySample(ivStart,count,ivStart+count+abilityDraw+genderDraw+natureDraw+shift,carry,seed,out seed))continue;
+                        }else if(!LAReverse6V.TrySample(first+extra,seed,out seed,6-param.FlawlessIVs))continue;
                     }
                     trials++;attempts++;
                     if(!LumioseRNG.GenerateData(p,param,crit,seed)||p.IVTotal!=186||p.IsShiny!=old.IsShiny)continue;fullHits++;
@@ -83,6 +94,6 @@ internal static class NativeSizeSeedAudit
             if(!success){failed++;Log("UNRESOLVED",why,"",attempts);}
         }
         if(!source.SequenceEqual(File.ReadAllBytes(path)))throw new IOException("Original modified");
-        var summary=JsonSerializer.Serialize(new{occupied,cap,limit,joint,targets,unsupported,fixedIV,fixedSource,trials,fullHits,maxHits,verified,model,failed,histogram,rejects,limitation="Read-only bounded native entity seed search. LA scale mirrors generated height; ZA scale is generated. Gender, ability, moves, IV total, alignment and encounter preserved. Native nature, PID, EC and size may differ in candidates. Independent IV model not a full IV seed proof. No writes, no HOME or gameplay proof."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),summary);Console.WriteLine(summary);return 0;
+        var summary=JsonSerializer.Serialize(new{occupied,cap,limit,joint,excludedCount,salt,targets,unsupported,fixedIV,fixedSource,trials,fullHits,maxHits,verified,model,failed,histogram,rejects,limitation="Read-only bounded native entity seed search. LA scale mirrors generated height; ZA scale is generated. Gender, ability, moves, IV total, alignment and encounter preserved. Native nature, PID, EC and size may differ in candidates. Independent IV model not a full IV seed proof. No writes, no HOME or gameplay proof."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),summary);Console.WriteLine(summary);return 0;
     }
 }
