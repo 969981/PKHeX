@@ -48,7 +48,15 @@ internal static class ZANonAlphaRefine
                 trials++;if(used.Contains(seed))continue;
                 var p=(PA9)orig.Clone();
                 if(!LumioseRNG.GenerateData(p,param,criteria,seed)||p.IsShiny!=old.IsShiny||IV(p)!=186)continue;
-                hits++;p.StatAlignment=orig.StatAlignment;p.ResetPartyStats();p.RefreshChecksum();
+                hits++;
+                // Preserve the encounter ability for the native ZA Spewpa gift evolution.
+                // This is limited to the proven template and still requires seed and legality checks below.
+                if (orig.Species == 666 && orig.Form == 8 && enc is EncounterGift9a { Species: 665, Form: 8, Location: 30029 })
+                {
+                    p.Ability = orig.Ability;
+                    p.AbilityNumber = orig.AbilityNumber;
+                }
+                p.StatAlignment=orig.StatAlignment;p.ResetPartyStats();p.RefreshChecksum();
                 if(!LumioseRNG.Verify(p,param,seed)){reason="Native seed mismatch";continue;}
                 var la=new LegalityAnalysis(p);if(!la.Valid||!Equals(enc,la.EncounterOriginal)){reason=la.Report();continue;}
                 if(!Identity(p,old))continue;
