@@ -7,7 +7,7 @@ internal static class CandidateAudit
     static string Value(PKM p,string name) => p.GetType().GetProperty(name)?.GetValue(p)?.ToString() ?? "NA";
     static string Fields(PKM p,params string[] names) => string.Join(",",names.Select(n=>Value(p,n)));
     static int IV(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
-    static bool InScope(MysteryGift g,GameVersion v) => g switch {
+    internal static bool InScope(MysteryGift g,GameVersion v) => g switch {
         WC8 w when v is GameVersion.SW or GameVersion.SH => w.IsHOMEGift || w.CanBeReceivedByVersion(v),
         WC9 w when v is GameVersion.SL or GameVersion.VL => !w.IsHOMEGift && (w.RestrictVersion is 0 or 3 || (v==GameVersion.SL && w.RestrictVersion==1) || (v==GameVersion.VL && w.RestrictVersion==2)),
         WA9 w when v==GameVersion.ZA => !w.IsHOMEGift,
@@ -61,7 +61,7 @@ internal static class CandidateAudit
                     }
                     else {excludedEvent++;es="OUT_OF_SCOPE_OR_UNRESOLVED";}
                 }
-                else if(targets.Contains((p.Species,p.Form)))
+                else if(!p.IsEgg && targets.Contains((p.Species,p.Form)))
                 {
                     var key=(p.Species,p.Form);
                     if(!pool.TryGetValue(key,out var list)) pool[key]=list=[];
@@ -89,7 +89,7 @@ internal static class CandidateAudit
             }
         }
         if(shiny+normal+missing!=targets.Count) throw new InvalidOperationException("Coverage invariant");
-        var result=new {game,targets=targets.Count,files,valid,invalid,roundtrip,shiny,nativeShiny,normal_only_unproven=normal,missing,shiny_true6v=shiny6v,normal_true6v=normal6v,accepted_event_candidates=acceptedEvent,distinct_card_keys=events.Count,excluded_event_candidates=excludedEvent,other,final_ready=false,limitations="Historical candidate files only; maximum-level batch; no lock proof, no gender target denominator, no official event reconciliation, no modification or real save readback. Attribute values observed, not optimality certified."};
+        var result=new {game,targets=targets.Count,files,valid,invalid,roundtrip,shiny,nativeShiny,normal_only_unproven=normal,missing,shiny_true6v=shiny6v,normal_true6v=normal6v,accepted_event_candidates=acceptedEvent,distinct_card_keys=events.Count,excluded_event_candidates=excludedEvent,other,final_ready=false,limitations="Historical candidate files only; mixed levels and source batches; no lock proof, no gender target denominator, no official event reconciliation, no modification or real save readback. Attribute values observed, not optimality certified."};
         var json=JsonSerializer.Serialize(result,new JsonSerializerOptions{WriteIndented=true});
         File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);
         return 0;
