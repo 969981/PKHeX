@@ -50,6 +50,8 @@ string Sig(MysteryGift g)=>string.Join("|",Prop(g,"PIDType"),Prop(g,"PID"),g.Hel
 int Specific(MysteryGift g)=> (Prop(g,"PIDType")=="FixedValue"?8:0)+(Prop(g,"Scale") is "256" or ""?0:4)+(g.Gender==3?0:2);
 bool Distinguishes(PKM p,MysteryGift g,string[] fields){
  if(!CardOK(p,g))return false;
+ if(g is WC9 wc && wc.Scale==29 && (new LegalityAnalysis(p).EncounterOriginal is not MysteryGift matched || CardHash(matched)!=CardHash(g)))return false;
+ if(fields.Contains("Gender")&&g.Gender<=2&&p.Gender!=g.Gender)return false;
  if(fields.Contains("HeldItem")&&p.HeldItem!=g.HeldItem)return false;
  if(fields.Contains("PID")&&Prop(g,"PIDType")=="FixedValue"&&uint.TryParse(Prop(g,"PID"),out uint pid)&&p.PID!=pid)return false;
  if(fields.Contains("Scale")&&ushort.TryParse(Prop(g,"Scale"),out ushort scale)&&scale<=255&&p is IScaledSize3 z&&z.Scale!=scale)return false;
@@ -61,20 +63,21 @@ var emptyBoxes=Enumerable.Range(0,s.BoxCount).Where(b=>Enumerable.Range(b*s.BoxS
 var positions=emptyBoxes.SelectMany(b=>Enumerable.Range(b*s.BoxSlotCount,s.BoxSlotCount)).ToArray();int cursor=0;
 var langs=new[]{s.Language,(int)LanguageID.Japanese,(int)LanguageID.English,(int)LanguageID.ChineseS,(int)LanguageID.ChineseT,(int)LanguageID.Korean,(int)LanguageID.French,(int)LanguageID.German,(int)LanguageID.Italian,(int)LanguageID.Spanish}.Distinct().ToArray();
 var strict=EncounterCriteria.Unrestricted with{IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
-foreach(var group in cards.GroupBy(Key).Where(x=>x.Count()>1)){
+foreach(var group in cards.OfType<WC9>().Where(g=>g.CardID is 1 or 1501).Cast<MysteryGift>().GroupBy(Key).Where(x=>x.Count()>1)){
  var unique=group.GroupBy(Sig).Select(x=>x.First()).OrderByDescending(Specific).ToArray();
  if(unique.Length<=1)continue;
  string[] fields=new[]{"PIDType","PID","HeldItem","Gender","Scale","TeraType","Moves"}.Where(n=>unique.Select(g=>n=="Moves"?Moves(g):Prop(g,n)).Distinct().Count()>1).ToArray();
  var old=all.Where(i=>new LegalityAnalysis(s.GetBoxSlotAtIndex(i)).EncounterOriginal is MysteryGift mg&&Key(mg)==group.Key).ToArray();
  var used=new HashSet<int>();
  foreach(var g in unique){
+  if(g is not WC9 wc || wc.Scale!=29)continue;
   var hash=CardHash(g);int oldSlot=old.FirstOrDefault(i=>!used.Contains(i)&&Distinguishes(s.GetBoxSlotAtIndex(i),g,fields),-1);
   if(oldSlot>=0){used.Add(oldSlot);variantRows.Add(new{key=group.Key,hash,fields,signature=Sig(g),status="EXISTING",slot=oldSlot});continue;}
   PKM? best=null;int tries=0;
   foreach(int lang in langs){
    var tr=new SimpleTrainerInfo(s.Version){OT=s.OT,ID32=s.ID32,Gender=s.Gender,Language=lang};
    foreach(var criteria in new[]{strict,EncounterCriteria.Unrestricted})
-   for(int j=0;j<4;j++){tries++;try{var p=g.ConvertToPKM(tr,criteria);p.RefreshChecksum();if(p.GetType()!=s.PKMType||!Distinguishes(p,g,fields))continue;
+   for(int j=0;j<4;j++){tries++;try{var p=g.ConvertToPKM(tr,criteria);if(g is WC9 w && w.Scale==29 && p is PK9 pk)pk.Scale=(byte)w.Scale;p.RefreshChecksum();if(p.GetType()!=s.PKMType||!Distinguishes(p,g,fields))continue;
    if(best is null||IV(p)>IV(best))best=p;if(IV(p)==186)break;}catch{}}
    if(best is not null&&IV(best)==186)break;
   }
@@ -84,7 +87,7 @@ foreach(var group in cards.GroupBy(Key).Where(x=>x.Count()>1)){
   cursor++;added.Add(new{slot,key=group.Key,hash,iv=IV(q),species=q.Species,form=q.Form,shiny=q.IsShiny,egg=q.IsEgg,level=q.CurrentLevel,signature=Sig(g)});variantRows.Add(new{key=group.Key,hash,fields,signature=Sig(g),status="ADDED",slot,tries});
  }
 }
-if(s.Context==EntityContext.Gen9a){
+if(false && s.Context==EntityContext.Gen9a){
  var seeds=File.ReadLines(args[1]).Where(l=>!string.IsNullOrWhiteSpace(l)).Select(l=>ulong.Parse(l.Split('\t').Last())).Distinct().ToArray();var used=new HashSet<ulong>();
  var ids=all.Select(i=>s.GetBoxSlotAtIndex(i)).Select(p=>(p.EncryptionConstant,p.PID)).ToHashSet();
  foreach(int i in all){
