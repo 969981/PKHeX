@@ -1,0 +1,60 @@
+name: CBOX V0.5 - targeted encounter gaps and event diagnostics
+on:
+  push:
+    branches: [ci/cbox-v02]
+    paths: ['.github/workflows/cbox-v05.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gaps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [GE, GP, BD, SP, SW, SH, SL, VL, PLA, ZA]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: CBOX-V04-${{ matrix.game }}-audit
+          run-id: 47599962128
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Probe only unresolved forms using PKHeX encounter templates
+        run: dotnet run --project tools/CBoxAudit/CBoxAudit.csproj -c Release -- gaps ${{ matrix.game }} baseline/form-gap.tsv output
+      - run: cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CBOX-V05-${{ matrix.game }}-gap-probe
+          path: output/
+          retention-days: 7
+  events:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [SW, SH, SL, VL, ZA]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project tools/CBoxAudit/CBoxAudit.csproj -c Release -- events ${{ matrix.game }} output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CBOX-V05-${{ matrix.game }}-event-diagnostics
+          path: output/
+          retention-days: 7

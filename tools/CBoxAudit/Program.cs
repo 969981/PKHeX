@@ -2,6 +2,7 @@ using PKHeX.Core;
 using System.Text.Json;
 using System.Security.Cryptography;
 
+if(args.Length == 4 && args[0] == "gaps") return GapAudit.Run(args[1],args[2],args[3]);
 if(args.Length == 3 && args[0] == "events") return EventAudit.Run(args[1],args[2]);
 if(args.Length == 3) return CandidateAudit.Run(args[0],args[1],args[2]);
 if(args.Length != 1) return 2;

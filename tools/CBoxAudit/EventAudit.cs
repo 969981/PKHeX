@@ -21,28 +21,30 @@ internal static class EventAudit
             bool isHome=g is WC8 {IsHOMEGift:true};
             if(isHome && !save.Personal.IsPresentInGame(g.Species,g.Form)) continue;
             total++;if(isHome) home++;
-            PKM? best=null;string reason="no legal candidate matching indexed card key";
+            PKM? best=null;string reason="no legal candidate matching indexed card key"; var reasons=new HashSet<string>();
             foreach(var lang in langs)
             {
                 try
                 {
                     var tr=BlankSaveFile.Get(v,"CBOX",lang);
                     var p=g.ConvertToPKM(tr);
-                    if(p.GetType()!=save.PKMType || p.Species!=g.Species || p.Form!=g.Form || !save.Personal.IsPresentInGame(p.Species,p.Form)) continue;
-                    if(!isHome && p.Version!=v) continue;
+                    if(p.GetType()!=save.PKMType || p.Species!=g.Species || p.Form!=g.Form || !save.Personal.IsPresentInGame(p.Species,p.Form)){reasons.Add("FORMAT_OR_FORM_MISMATCH");continue;}
+                    if(!isHome && p.Version!=v){reasons.Add("ORIGIN_VERSION:"+p.Version);continue;}
                     p.RefreshChecksum();
                     var la=new LegalityAnalysis(p);
-                    if(!la.Valid || la.EncounterMatch is not MysteryGift m || m.GetType()!=g.GetType() || m.CardID!=g.CardID || m.Species!=g.Species || m.Form!=g.Form || !CandidateAudit.InScope(m,v)) continue;
+                    if(!la.Valid){reasons.Add(la.Report().Replace('\t',' ').Replace('\r',' ').Replace('\n',' '));continue;}
+                    if(la.EncounterMatch is not MysteryGift m || m.GetType()!=g.GetType() || m.CardID!=g.CardID || m.Species!=g.Species || m.Form!=g.Form || !CandidateAudit.InScope(m,v)){reasons.Add("CARD_MATCH:"+la.EncounterMatch.GetType().Name);continue;}
                     var b=new byte[p.SIZE_PARTY];p.WriteDecryptedDataParty(b);
                     var q=EntityFormat.GetFromBytes(b.ToArray(),save.Context);
                     if(q is null || !q.ChecksumValid || !new LegalityAnalysis(q).Valid) continue;
                     var b2=new byte[q.SIZE_PARTY];q.WriteDecryptedDataParty(b2);if(!b.SequenceEqual(b2)) continue;
                     best=q;break;
                 }
-                catch(Exception e){reason=e.GetType().Name;}
+                catch(Exception e){reasons.Add(e.GetType().Name);}
+
             }
             string scope=isHome?"HOME_COMPATIBILITY_CANDIDATE":"NATIVE_CARD";
-            if(best is null){log.WriteLine($"{i}\t{g.GetType().Name}\t{g.CardID}\t{g.Species}\t{g.Form}\t{scope}\tUNRESOLVED\t\t\t\t\t\t{reason}");continue;}
+            if(best is null){reason=reasons.Count==0?reason:string.Join(" | ",reasons.Order());Console.WriteLine($"UNRESOLVED {game} {i} {g.CardID} {g.Species}: {reason}");log.WriteLine($"{i}\t{g.GetType().Name}\t{g.CardID}\t{g.Species}\t{g.Form}\t{scope}\tUNRESOLVED\t\t\t\t\t\t{reason}");continue;}
             passed++;if(isHome)homePass++;
             int iv=best.IV_HP+best.IV_ATK+best.IV_DEF+best.IV_SPA+best.IV_SPD+best.IV_SPE;
             log.WriteLine($"{i}\t{g.GetType().Name}\t{g.CardID}\t{g.Species}\t{g.Form}\t{scope}\tLEGAL_CARD_KEY_READBACK\t{best.Language}\t{best.CurrentLevel}\t{best.IsShiny}\t{iv}\t{best.Nature}\t");
