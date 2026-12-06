@@ -41,7 +41,7 @@ void Missing(bool? alpha){missing++;if(alpha==true)alphaMissing++;else if(alpha=
 foreach(var r in targets){
  if(!pool.TryGetValue(r.s,out var candidates)){Missing(r.alpha);rows.Add(new {species=r.s,r.shiny,r.role,required_alpha=r.alpha,status="MISSING"});continue;}
  var options=new List<PKM>();
- foreach(var src in candidates.Where(x=>x.IsShiny==r.shiny&&(r.alpha is null||x is IAlpha a&&a.IsAlpha==r.alpha.Value)).OrderByDescending(IV).ThenByDescending(Size).ThenBy(x=>x.CurrentLevel).Take(64)){
+ foreach(var src in candidates.Where(x=>x.IsShiny==r.shiny&&(r.alpha is null||x is IAlpha a&&a.IsAlpha==r.alpha.Value)).OrderByDescending(IV).ThenBy(x=>x.CurrentLevel).ThenByDescending(Size).Take(64)){
  var enc=new LegalityAnalysis(src).EncounterOriginal;
  var p=src.Clone();
  void Trial(Action<PKM> edit){
@@ -57,13 +57,22 @@ foreach(var r in targets){
  if(p is IGanbaru)Trial(q=>{var g=(IGanbaru)q;g.GV_HP=(byte)(10-GanbaruExtensions.GetBias(q.IV_HP));g.GV_ATK=(byte)(10-GanbaruExtensions.GetBias(q.IV_ATK));g.GV_DEF=(byte)(10-GanbaruExtensions.GetBias(q.IV_DEF));g.GV_SPA=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPA));g.GV_SPD=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPD));g.GV_SPE=(byte)(10-GanbaruExtensions.GetBias(q.IV_SPE));});
  var desired=r.nature??Preferred(p);
  if(enc is not MysteryGift && enc is not IFixedTrainer {IsFixedTrainer:true}){
+ if(save.Context is EntityContext.Gen8 or EntityContext.Gen8b or EntityContext.Gen9 or EntityContext.Gen9a)
+ Trial(q=>{q.EV_HP=q.EV_ATK=q.EV_DEF=q.EV_SPA=q.EV_SPD=q.EV_SPE=0;bool physical=desired is Nature.Adamant or Nature.Jolly or Nature.Brave;if(physical)q.EV_ATK=252;else q.EV_SPA=252;if(q.PersonalInfo.SPE>=75){q.EV_SPE=252;q.EV_HP=6;}else{q.EV_HP=252;q.EV_DEF=6;}});
+ Trial(q=>{Span<ushort> moves=stackalloc ushort[4];moves.Clear();new LegalityAnalysis(q).GetSuggestedRelearnMovesFromEncounter(moves);q.SetRelearnMoves(moves);});
+ if(p.Move1==0||p.Move2==0||p.Move3==0||p.Move4==0)Trial(q=>{Span<ushort> moves=stackalloc ushort[4];moves.Clear();new LegalityAnalysis(q).GetSuggestedCurrentMoves(moves);int Count(PKM x)=>(x.Move1!=0?1:0)+(x.Move2!=0?1:0)+(x.Move3!=0?1:0)+(x.Move4!=0?1:0);int n=Count(q);q.SetMoves(moves);q.HealPP();if(Count(q)<n)throw new IOException("Move count regressed");});
+ if(qTeraAllowed(p))Trial(q=>((ITeraType)q).SetTeraType(TeraTypeUtil.GetTeraTypeImport(q.PersonalInfo.Type1,q.PersonalInfo.Type2)));
+ if(save.Context==EntityContext.Gen8&&p is IMemoryHT ht&&p.CurrentHandler==1&&ht.HandlingTrainerMemory==0)Trial(q=>((IMemoryHT)q).SetTradeMemoryHT8());
+ }
+ if(r.role=="AuspiciousArmor"||r.role=="MaliciousArmor")Trial(q=>q.HeldItem=r.role=="AuspiciousArmor"?2344:2345);
+ if(enc is not MysteryGift && enc is not IFixedTrainer {IsFixedTrainer:true}){
  Trial(q=>q.StatAlignment=desired);
  if(qNatureAllowed(p))Trial(q=>q.Nature=desired);
  }
  options.Add(p);
  }
  if(options.Count==0){Missing(r.alpha);rows.Add(new {species=r.s,r.shiny,r.role,required_alpha=r.alpha,status="COLOR_OR_ALPHA_SOURCE_MISSING"});continue;}
- var chosen=options.OrderByDescending(IV).ThenByDescending(Size).ThenByDescending(x=>x.StatAlignment==(r.nature??Preferred(x))).ThenBy(x=>x.CurrentLevel).ThenByDescending(Weight).First();
+ var chosen=options.OrderByDescending(IV).ThenByDescending(x=>x.StatAlignment==(r.nature??Preferred(x))).ThenBy(x=>x.CurrentLevel).ThenByDescending(Size).ThenByDescending(Weight).First();
  var b=new byte[chosen.SIZE_PARTY];chosen.WriteDecryptedDataParty(b);
  var back=EntityFormat.GetFromBytes(b.ToArray(),save.Context);
  if(back is null||!back.ChecksumValid||!new LegalityAnalysis(back).Valid){Missing(r.alpha);rows.Add(new {species=r.s,r.shiny,r.role,required_alpha=r.alpha,status="READBACK_FAILED"});continue;}
@@ -71,8 +80,9 @@ foreach(var r in targets){
  var ext=v switch{GameVersion.GP or GameVersion.GE=>"pb7",GameVersion.BD or GameVersion.SP=>"pb8",GameVersion.SW or GameVersion.SH=>"pk8",GameVersion.SL or GameVersion.VL=>"pk9",GameVersion.PLA=>"pa8",_=>"pa9"};
  var dir=Path.Combine(output,r.alpha==true?"Alpha":r.alpha==false?"NonAlpha":"Standard");Directory.CreateDirectory(dir);
  File.WriteAllBytes(Path.Combine(dir,$"{selected:D3}-{r.s}-{r.role}.{ext}"),b);
- rows.Add(new {species=r.s,r.shiny,r.role,required_alpha=r.alpha,status="LEGAL_CANDIDATE",iv=IV(back),level=back.CurrentLevel,nature=back.Nature.ToString(),effective_nature=back.StatAlignment.ToString(),size=Size(back),weight=Weight(back),alpha=back is IAlpha a&&a.IsAlpha,origin=back.Version.ToString(),held_item=back.HeldItem,original_trainer_verified=false});
+ rows.Add(new {species=r.s,r.shiny,r.role,required_alpha=r.alpha,status="LEGAL_CANDIDATE",iv=IV(back),level=back.CurrentLevel,nature=back.Nature.ToString(),effective_nature=back.StatAlignment.ToString(),size=Size(back),weight=Weight(back),alpha=back is IAlpha a&&a.IsAlpha,origin=back.Version.ToString(),held_item=back.HeldItem,moves=new[]{back.Move1,back.Move2,back.Move3,back.Move4},relearn=new[]{back.RelearnMove1,back.RelearnMove2,back.RelearnMove3,back.RelearnMove4},ev_total=back.EV_HP+back.EV_ATK+back.EV_DEF+back.EV_SPA+back.EV_SPD+back.EV_SPE,original_trainer_verified=false});
 }
 var json=JsonSerializer.Serialize(new {game=v.ToString(),base_species_requests=requested.Count,targets=targets.Length,dual_alpha_collections=dual,alpha_selected=alphaSelected,nonalpha_selected=nonAlphaSelected,alpha_missing=alphaMissing,nonalpha_missing=nonAlphaMissing,files,bad,selected,full_6v=full,max_size_255=max,missing,legal_readback=readback,real_save_modified=false,limitations="Candidate audit only; no private save, no bag or final trainer matching. Lowest observed legal candidate, not global minimum. Armor roles require final held-item assignment. Max size not universally attainable. Missing alpha or non-alpha candidates are not proof of impossibility; never flip alpha flags.",rows},new JsonSerializerOptions{WriteIndented=true});
 File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);
 static bool qNatureAllowed(PKM p)=>p is PB7;
+static bool qTeraAllowed(PKM p)=>p is ITeraType&&TeraTypeUtil.CanChangeTeraType(p.Species);
