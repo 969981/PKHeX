@@ -64,36 +64,56 @@ for(int i=0;i<s.SlotCount;i++){
  status=Valid(direct)&&Equals(enc,dl.EncounterOriginal)?"DIRECT_CANDIDATE_NOT_APPLIED":"RNG_OR_OTHER_CONSTRAINT";reason=dl.Report();
  if(reason.Contains("Scale should be 127")){status="FIXED_TEMPLATE";reason="FIXED_SCALE:127";}
 
- if(p is PK8 original && IV(p)==186 && !p.IsShiny && enc is EncounterStatic8U raid){
- var ratio=raid.Gender switch{0=>PersonalInfo.RatioMagicMale,1=>PersonalInfo.RatioMagicFemale,2=>PersonalInfo.RatioMagicGenderless,_=>PersonalTable.SWSH[raid.Species,raid.Form].Gender};
- var param=new GenerateParam8(raid.Species,ratio,raid.FlawlessIVCount,raid.Ability,Shiny.Never,Nature.Random,raid.IVs);
+
+ bool target=(p is PK8&&enc is EncounterStatic8&&p.Species is 638 or 639 or 640 or 647)||(p is PB8&&enc is EncounterStatic8b {IsRoaming:true})||(p is PA9&&enc is EncounterGift9a&&p.Species is 1 or 4 or 7);
+ if(target&&IV(p)==186&&!p.IsShiny){
  var strict=EncounterCriteria.Unrestricted with{IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
- var ivs=new int[6];int tries=0,maxHits=0,matching=0;ulong chosen=0;
- int bestWeight=-1;PK8? best=null;
- var oldSeedResult=raid.TryGetSeed(original,out ulong oldSeed);
- bool baseline=oldSeedResult==SeedCorrelationResult.Success&&RaidRNG.Verify(original,oldSeed,ivs,param,true);
+ int tries=0,maxHits=0,matching=0;ulong chosen=0;int bestWeight=-1;PKM? best=null;
+ bool Verify(PKM q,ulong seed)=>enc switch{
+ EncounterStatic8 t=>Overworld8RNG.ValidateOverworldEncounter(q,(uint)seed,t.Shiny==Shiny.Random?Shiny.FixedValue:t.Shiny,t.FlawlessIVCount)&&t.IsOverworldCorrelationCorrect(q),
+ EncounterStatic8b t=>Roaming8bRNG.ValidateRoamingEncounter(q,t.Shiny==Shiny.Random?Shiny.FixedValue:t.Shiny,t.FlawlessIVCount)&&t.IsStaticCorrelationCorrect(q),
+ EncounterGift9a t=>LumioseRNG.Verify((PA9)q,t.GetParams(PersonalTable.ZA[t.Species,t.Form]),seed),
+ _=>false};
+ ulong oldSeed=0;bool recovered=true;
+ if(p is PK8)oldSeed=Overworld8RNG.GetOriginalSeed(p);
+ else if(p is PB8)oldSeed=p.EncryptionConstant;
+ else if(enc is EncounterGift9a gt)recovered=gt.TryGetSeed(p,out oldSeed)==SeedCorrelationResult.Success;
+ bool baseline=recovered&&Verify(p,oldSeed);
  foreach(ulong seed in seeds){
  tries++;
- var q=(PK8)original.Clone();
- if(!RaidRNG.TryApply(q,seed,ivs,param,strict)||IV(q)!=186||q.HeightScalar!=255||q.IsShiny)continue;
- maxHits++;
- if(q.Nature!=original.Nature||q.Gender!=original.Gender)continue;
- q.StatAlignment=original.StatAlignment;
- q.RefreshAbility(original.AbilityNumber==4?2:original.AbilityNumber-1);
- if(!Same(original,q)||!RaidRNG.Verify(q,seed,ivs,param,true)||!raid.Verify(q,seed,true))continue;
+ if(p is not PA9&&seed>uint.MaxValue)continue;
+ var q=p.Clone();bool ok=false;
+ if(q is PK8 a&&enc is EncounterStatic8 st){
+ if(st.FlawlessIVCount!=3||!st.IsOverworldCorrelation)continue;
+ var rng=new Xoroshiro128Plus(seed);
+ a.EncryptionConstant=(uint)rng.NextInt();a.PID=(uint)rng.NextInt();
+ int flags=0;while(System.Numerics.BitOperations.PopCount((uint)flags)<3)flags|=1<<(int)rng.NextInt(6);
+ bool all31=true;for(int j=0;j<6;j++)if((flags&(1<<j))==0&&rng.NextInt(32)!=31){all31=false;break;}
+ if(!all31)continue;
+ a.HeightScalar=(byte)(rng.NextInt(129)+rng.NextInt(128));a.WeightScalar=(byte)(rng.NextInt(129)+rng.NextInt(128));ok=true;
+ }else if(q is PB8 b&&enc is EncounterStatic8b st2){
+ ok=Roaming8bRNG.TryApplyFromSeed(b,strict,Shiny.Never,st2.FlawlessIVCount,(uint)seed);
+ }else if(q is PA9 c&&enc is EncounterGift9a st3){
+ ok=LumioseRNG.GenerateData(c,st3.GetParams(PersonalTable.ZA[st3.Species,st3.Form]),strict,seed);
+ }
+ if(!ok||IV(q)!=186||Size(q)!=255||q.IsShiny)continue;
+ maxHits++;q.StatAlignment=p.StatAlignment;
+ if(!Same(p,q)||!Verify(q,seed))continue;
  matching++;
- if(q.WeightScalar<=bestWeight)continue;
+ int weight=q is IScaledSize w?w.WeightScalar:0;
+ if(weight<=bestWeight)continue;
  if(Enumerable.Range(0,copy.SlotCount).Any(j=>j!=i&&copy.GetBoxSlotAtIndex(j).Species!=0&&copy.GetBoxSlotAtIndex(j).EncryptionConstant==q.EncryptionConstant&&copy.GetBoxSlotAtIndex(j).PID==q.PID))continue;
+ if(q is IScaledSizeValue v){v.ResetHeight();v.ResetWeight();}
  q.HealPP();q.ResetPartyStats();q.RefreshChecksum();
  if(!Valid(q)||!Equals(enc,new LegalityAnalysis(q).EncounterOriginal))continue;
- best=q;bestWeight=q.WeightScalar;chosen=seed;
+ best=q;bestWeight=weight;chosen=seed;
  }
  if(best is not null){
- var trial=copy.Clone();trial.SetBoxSlotAtIndex(best.Clone(),i,EntityImportSettings.Verbatim);var back=(PK8)trial.GetBoxSlotAtIndex(i);
- if(!Same(original,back)||!Valid(back)||back.HeightScalar!=255||Digest(back)!=Digest(best)||!RaidRNG.Verify(back,chosen,ivs,param,true)||!raid.Verify(back,chosen,true)||!Equals(enc,new LegalityAnalysis(back).EncounterOriginal))throw new IOException("Raid write "+i);
+ var trial=copy.Clone();trial.SetBoxSlotAtIndex(best.Clone(),i,EntityImportSettings.Verbatim);var back=trial.GetBoxSlotAtIndex(i);
+ if(!Same(p,back)||!Valid(back)||Size(back)!=255||Digest(back)!=Digest(best)||!Verify(back,chosen)||!Equals(enc,new LegalityAnalysis(back).EncounterOriginal))throw new IOException("Static write "+i);
  copy=trial;changes[i]=Digest(back);status="STRICT_MAX_ACCEPTED";after=255;
  }
- strictRows.Add(new{slot=i,species=p.Species,nature=p.Nature.ToString(),oldSeed=oldSeed.ToString(),oldSeedResult=oldSeedResult.ToString(),baselineVerified=baseline,tries,maxHits,matching,chosen=chosen.ToString(),oldWeight=original.WeightScalar,newWeight=bestWeight,status});
+ strictRows.Add(new{slot=i,species=p.Species,nature=p.Nature.ToString(),oldSeed=oldSeed.ToString(),baselineVerified=baseline,tries,maxHits,matching,chosen=chosen.ToString(),oldWeight=p is IScaledSize ow?ow.WeightScalar:-1,newWeight=bestWeight,status});
  }
 
  }
@@ -121,5 +141,5 @@ if(!Enumerable.Range(0,s.PartyCount).Select(i=>Digest(s.GetPartySlotAtIndex(i)))
 if(!s.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).SequenceEqual(read.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count)))))throw new IOException("Bag");
 if(!raw.SequenceEqual(File.ReadAllBytes(input)))throw new IOException("Input changed");
 File.WriteAllBytes(Path.Combine(output,Path.GetFileName(input)),data);
-File.WriteAllText(Path.Combine(output,"raid-size-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,sha256=Hash(data),rows,zaRows,cardRows,strictRows},new JsonSerializerOptions{WriteIndented=true}));
+File.WriteAllText(Path.Combine(output,"static-size-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,sha256=Hash(data),rows,zaRows,cardRows,strictRows},new JsonSerializerOptions{WriteIndented=true}));
 Console.WriteLine(JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,entries=rows.Count,za=zaRows.Count,cards=cardRows.Count}));
