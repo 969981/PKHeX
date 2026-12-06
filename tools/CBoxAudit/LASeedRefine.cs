@@ -46,6 +46,9 @@ internal static class LASeedRefine
         int maxSeeds=int.TryParse(Environment.GetEnvironmentVariable("CBOX_LA_SEEDS"),out var ms)?Math.Clamp(ms,1000,20000000):(alpha?1500000:100000);
         using var seedlog=new StreamWriter(Path.Combine(output,"seed-proof.tsv"));seedlog.WriteLine("Slot\tSpecies\tForm\tAlpha\tShiny\tIVTotal\tEntitySeed\tRollCount\tFlawlessIVs\tGenderRatio\tEncounterLocation\tResult");
         long tries=0,fullGeneratorCalls=0;int evolutionGain=0,prefilterTests=0;int shinyGain=0,sixGain=0,attempted=0,failed=0,scopeSkipped=0,seedProven=0;
+        var rejectionCounts=new Dictionary<string,int>();
+        using var rejects=new StreamWriter(Path.Combine(output,"rejections.tsv"));
+        rejects.WriteLine("Slot\tSpecies\tForm\tEncounterSpecies\tEncounterForm\tLocation\tSeed\tStage\tReason");
         int budget=int.TryParse(Environment.GetEnvironmentVariable("CBOX_LA_BUDGET"),out int limit)?limit:312;
         using var log=new StreamWriter(Path.Combine(output,"refine.tsv"));log.WriteLine("Slot\tSpecies\tForm\tBeforeShiny\tBeforeIV\tAfterShiny\tAfterIV\tStatus");
         foreach(var (slot,old) in prior)
@@ -77,13 +80,14 @@ internal static class LASeedRefine
                 .ThenByDescending(e=>e.Species==old.Species&&e.Form==old.Form)
                 .GroupBy(e=>(e.Species,e.Form,e.Type,e.Gender,e.FlawlessIVCount)).Select(g=>g.First()).Take(4).ToArray();
             if(ordered.Length==0){scopeSkipped++;log.WriteLine($"{slot}\t{old.Species}\t{old.Form}\t{old.IsShiny}\t{IV(old)}\t{old.IsShiny}\t{IV(old)}\tNO_WILD_TEMPLATE");continue;}
+            void Reject(string stage,string reason,EncounterSlot8a e,ulong seed=0){rejectionCounts[stage]=rejectionCounts.GetValueOrDefault(stage)+1;if(rejectionCounts[stage]<=100)rejects.WriteLine($"{slot}\t{old.Species}\t{old.Form}\t{e.Species}\t{e.Form}\t{e.Location}\t{seed:X16}\t{stage}\t{reason.Replace('\t',' ').Replace('\r',' ').Replace('\n',' ')}");}
             PKM best=old;OverworldParam8a proofParam=default;ulong proofSeed=0;ushort proofLoc=0;
             foreach(var e in ordered)
             {
                 try
                 {
                     PA8 p=Equals(e,enc)?(PA8)old.Clone():e.ConvertToPKM(tr,EncounterCriteria.Unrestricted);
-                    if(p.IsAlpha!=alpha||p.CurrentLevel>old.CurrentLevel)continue;
+                    if(p.IsAlpha!=alpha||p.CurrentLevel>old.CurrentLevel){Reject("TEMPLATE_BASE","Alpha or level mismatch",e);continue;}
                     bool evolve=p.Species!=old.Species||p.Form!=old.Form;
                     var origin=p.Clone();
                     var type=e.Type.ToString();byte rolls=(byte)(7+(type=="MassOutbreakMassive"?12:type=="MassOutbreakRegular"?25:0));
@@ -102,8 +106,8 @@ internal static class LASeedRefine
                         if(!SeedPass(entitySeed,param,criteria.Shiny!=Shiny.Never,alpha||sixOnly))continue;
                         fullGeneratorCalls++;
                         p=(PA8)origin.Clone();
-                        if(!Overworld8aRNG.TryApplyFromSeed(p,criteria,param,entitySeed))continue;
-                        if(!Overworld8aRNG.Verify(p,entitySeed,param))continue;
+                        if(!Overworld8aRNG.TryApplyFromSeed(p,criteria,param,entitySeed)){Reject("GENERATE","Native generator rejected prefilter hit",e,entitySeed);continue;}
+                        if(!Overworld8aRNG.Verify(p,entitySeed,param)){Reject("VERIFY_BEFORE","Native verification failed before evolution",e,entitySeed);continue;}
                         if(evolve){
                             p.Species=old.Species;p.Form=old.Form;p.CurrentLevel=old.CurrentLevel;
                             p.Nickname=SpeciesName.GetSpeciesNameGeneration(p.Species,p.Language,p.Generation);p.IsNicknamed=false;
@@ -111,19 +115,19 @@ internal static class LASeedRefine
                             if(p is IFormArgument fa&&old is IFormArgument sa)fa.FormArgument=sa.FormArgument;
                             p.ResetHeight();p.ResetWeight();p.SetMoveset();p.HealPP();
                         }
-                        if(!Better(p,old)||usedSeeds.Contains(entitySeed)||(alpha||sixOnly)&&(p.IsShiny!=old.IsShiny||IV(p)!=186)||!alpha&&!p.IsShiny)continue;
+                        if(!Better(p,old)||usedSeeds.Contains(entitySeed)||(alpha||sixOnly)&&(p.IsShiny!=old.IsShiny||IV(p)!=186)||!alpha&&!p.IsShiny){Reject("QUALITY",$"Shiny={p.IsShiny}, IV={IV(p)}",e,entitySeed);continue;}
                         p.Scale=p.HeightScalar;p.StatAlignment=old.StatAlignment;
                         if(p is IGanbaru g)
                         {
                             g.GV_HP=(byte)(10-GanbaruExtensions.GetBias(p.IV_HP));g.GV_ATK=(byte)(10-GanbaruExtensions.GetBias(p.IV_ATK));g.GV_DEF=(byte)(10-GanbaruExtensions.GetBias(p.IV_DEF));g.GV_SPA=(byte)(10-GanbaruExtensions.GetBias(p.IV_SPA));g.GV_SPD=(byte)(10-GanbaruExtensions.GetBias(p.IV_SPD));g.GV_SPE=(byte)(10-GanbaruExtensions.GetBias(p.IV_SPE));
                         }
                         p.CurrentLevel=old.CurrentLevel;p.ResetPartyStats();p.RefreshChecksum();
-                        if(!RealCarrier.Own(p,save)||!Valid(p)||!Equals(e,new LegalityAnalysis(p).EncounterOriginal)||!Overworld8aRNG.Verify(p,entitySeed,param))continue;
+                        if(!RealCarrier.Own(p,save)){Reject("OWN_ID","Trainer mismatch",e,entitySeed);continue;} var la=new LegalityAnalysis(p); if(!p.ChecksumValid||!la.Valid){Reject("LEGALITY",la.Report(),e,entitySeed);continue;} if(!Equals(e,la.EncounterOriginal)){Reject("ENCOUNTER",$"Expected {e.GetType().Name} {e.Species}/{e.Form}; matched {la.EncounterOriginal.GetType().Name} {la.EncounterOriginal.Species}/{la.EncounterOriginal.Form}",e,entitySeed);continue;} if(!Overworld8aRNG.Verify(p,entitySeed,param)){Reject("VERIFY_AFTER","Native verification failed after evolution",e,entitySeed);continue;}
                         best=p.Clone();proofParam=param;proofSeed=entitySeed;proofLoc=e.Location;if(evolve)evolutionGain++;break;
                     }
                     if(!ReferenceEquals(best,old))break;
                 }
-                catch(Exception ex){if(ex is InvalidOperationException && ex.Message=="Prefilter mismatch")throw;}
+                catch(Exception ex){if(ex is InvalidOperationException && ex.Message=="Prefilter mismatch")throw;Reject("EXCEPTION",ex.GetType().Name+": "+ex.Message,e);}
             }
             if(ReferenceEquals(best,old)){failed++;log.WriteLine($"{slot}\t{old.Species}\t{old.Form}\t{old.IsShiny}\t{IV(old)}\t{old.IsShiny}\t{IV(old)}\tNO_IMPROVEMENT");continue;}
             var scratch=copy.Clone();
@@ -151,7 +155,7 @@ internal static class LASeedRefine
         if(!read.Inventory.Pouches.SelectMany(x=>x.Items.Select(i=>(x.Type,i.Index,i.Count))).SequenceEqual(inventory))throw new IOException("Inventory changed");
         if(!File.ReadAllBytes(path).SequenceEqual(bytes))throw new IOException("Original modified");
         File.WriteAllBytes(Path.Combine(output,"main"),data);
-        var summary=new {alpha,sixOnly,maxSeeds,attempted,tries,fullGeneratorCalls,prefilterTests,evolutionGain,changed=changed.Count,shinyGain,sixGain,failed,scopeSkipped,seedProven,occupied=final.Count,shiny=final.Count(p=>p.IsShiny),true6v=final.Count(p=>IV(p)==186),shiny6v=final.Count(p=>p.IsShiny&&IV(p)==186),readback=final.Count,original_unchanged=true,limitation="Bounded wild entity-seed generation verified by Overworld8aRNG.Verify before and after serialized save readback. Assumes achievable max dex/charm rolls. Does not prove group/slot/alpha-move seed or current playthrough progress. Shiny priority may reduce IV on newly shiny non-alpha. No complete lock/dex claim."};
+        var summary=new {alpha,sixOnly,maxSeeds,attempted,tries,fullGeneratorCalls,prefilterTests,evolutionGain,changed=changed.Count,shinyGain,sixGain,failed,scopeSkipped,seedProven,rejectionCounts,occupied=final.Count,shiny=final.Count(p=>p.IsShiny),true6v=final.Count(p=>IV(p)==186),shiny6v=final.Count(p=>p.IsShiny&&IV(p)==186),readback=final.Count,original_unchanged=true,limitation="Bounded wild entity-seed generation verified by Overworld8aRNG.Verify before and after serialized save readback. Assumes achievable max dex/charm rolls. Does not prove group/slot/alpha-move seed or current playthrough progress. Shiny priority may reduce IV on newly shiny non-alpha. No complete lock/dex claim."};
         var json=JsonSerializer.Serialize(summary,new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 }
