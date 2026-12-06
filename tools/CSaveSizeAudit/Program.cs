@@ -28,7 +28,7 @@ bool Tracker(PKM p)=>p is IHomeTrack{HasTracker:true};
 string Key(MysteryGift g)=>$"{g.GetType().Name}:{g.CardID}:{g.Species}:{g.Form}:{g.ID32}:{g.OriginalTrainerName}";
 string CardHash(MysteryGift g)=>g is DataMysteryGift d?Hash(d.Write().ToArray()):Key(g);
 bool Eligible(MysteryGift g)=>Scope(g)&&(s.Context==EntityContext.Gen7b||!HomeTrackerUtil.IsRequired(g,s.Context))&&s.Personal.IsPresentInGame(g.Species,g.Form);
-var copy=s.Clone();var changes=new Dictionary<int,string>();var rows=new List<object>();var zaRows=new List<object>();var cardRows=new List<object>();
+var htRows=new List<object>();var copy=s.Clone();var changes=new Dictionary<int,string>();var rows=new List<object>();var zaRows=new List<object>();var cardRows=new List<object>();
 int Size(PKM p)=>p is IScaledSize3 t?t.Scale:p is IScaledSize z?z.HeightScalar:-1;
 bool Same(PKM p,PKM q)=>p.Species==q.Species&&p.Form==q.Form&&p.ID32==q.ID32&&p.OriginalTrainerName==q.OriginalTrainerName&&p.OriginalTrainerGender==q.OriginalTrainerGender&&p.Language==q.Language&&p.Version==q.Version&&p.IsShiny==q.IsShiny&&p.IsEgg==q.IsEgg&&p.Ball==q.Ball&&p.Nature==q.Nature&&p.StatAlignment==q.StatAlignment&&p.CurrentLevel==q.CurrentLevel&&p.IV_HP==q.IV_HP&&p.IV_ATK==q.IV_ATK&&p.IV_DEF==q.IV_DEF&&p.IV_SPA==q.IV_SPA&&p.IV_SPD==q.IV_SPD&&p.IV_SPE==q.IV_SPE&&p.EncryptionConstant==q.EncryptionConstant&&p.PID==q.PID&&p.HeldItem==q.HeldItem&&p.MetLevel==q.MetLevel&&p.Move1==q.Move1&&p.Move2==q.Move2&&p.Move3==q.Move3&&p.Move4==q.Move4&&p.EV_HP==q.EV_HP&&p.EV_ATK==q.EV_ATK&&p.EV_DEF==q.EV_DEF&&p.EV_SPA==q.EV_SPA&&p.EV_SPD==q.EV_SPD&&p.EV_SPE==q.EV_SPE;
 for(int i=0;i<s.SlotCount;i++){
@@ -41,7 +41,8 @@ for(int i=0;i<s.SlotCount;i++){
  var ivs=new int[6];if(enc is MysteryGift mg)mg.GetIVs(ivs);
  zaRows.Add(new{slot=i,species=p.Species,form=p.Form,iv=IV(p),encounter=enc.GetType().Name,card=enc is MysteryGift m?m.CardID:0,template=enc.ToString(),giftIV=enc is MysteryGift?ivs:null,nativeTemplates=templates.Select(e=>new{type=e.GetType().Name,description=e.ToString(),fixedIV=e is IFixedIVSet v&&v.IVs.IsSpecified,level=e.LevelMin})});
  }
- if(before<0)status="UNSUPPORTED";
+ if(true)status="AUDIT_ONLY";
+ else if(before<0)status="UNSUPPORTED";
  else if(before==255)status="ALREADY_MAX";
  else if(p.IsEgg||s.IsBoxSlotOverwriteProtected(i))status="PROTECTED";
  else if(enc is MysteryGift)status="PRESERVE_GIFT";
@@ -59,8 +60,31 @@ for(int i=0;i<s.SlotCount;i++){
  }
  }
  rows.Add(new{slot=i,species=p.Species,form=p.Form,encounter=enc.GetType().Name,before,after,status,reason});
+ if(IV(p)<186){
+ string hs="UNSUPPORTED",hr="";int oldflags=p is IHyperTrain h0?h0.HyperTrainFlags:0,newflags=oldflags;
+ int min=p.Context is EntityContext.Gen9 or EntityContext.Gen9a?50:100;
+ if(p.IsEgg||s.IsBoxSlotOverwriteProtected(i))hs="PROTECTED";
+ else if(p is not IHyperTrain||p.Context==EntityContext.Gen8a)hs="UNSUPPORTED";
+ else if(p.CurrentLevel<min)hs="LEVEL_TOO_LOW";
+ else{
+ var q=p.Clone();var h=(IHyperTrain)q;
+ h.HT_HP=q.IV_HP<31;h.HT_ATK=q.IV_ATK<31;h.HT_DEF=q.IV_DEF<31;h.HT_SPA=q.IV_SPA<31;h.HT_SPD=q.IV_SPD<31;h.HT_SPE=q.IV_SPE<31;
+ if(h.HyperTrainFlags==oldflags)hs="ALREADY_EQUIVALENT";
+ else{
+ if(q is ICombatPower cp)cp.ResetCP();q.ResetPartyStats();if(q is PB7 pb)pb.ResetCalculatedValues();q.RefreshChecksum();
+ var la=new LegalityAnalysis(q);
+ if(!Same(p,q)||!Valid(q)||!Equals(enc,la.EncounterOriginal)){hs="REJECTED";hr=la.Report();}
+ else{
+ var trial=copy.Clone();trial.SetBoxSlotAtIndex(q.Clone(),i,EntityImportSettings.Verbatim);var r=trial.GetBoxSlotAtIndex(i);
+ if(!Valid(r)||!Same(p,r)||r is not IHyperTrain rh||rh.HyperTrainFlags!=h.HyperTrainFlags||Digest(r)!=Digest(q)||!Equals(enc,new LegalityAnalysis(r).EncounterOriginal))throw new IOException("HT write "+i);
+ copy=trial;changes[i]=Digest(r);newflags=h.HyperTrainFlags;hs="TRAINED";
+ }
+ }
+ }
+ htRows.Add(new{slot=i,species=p.Species,form=p.Form,iv=IV(p),level=p.CurrentLevel,minLevel=min,oldflags,newflags,status=hs,reason=hr,encounter=enc.GetType().Name});
+ }
 }
-if(s.Context==EntityContext.Gen9){
+if(false && s.Context==EntityContext.Gen9){
  var cards=EncounterEvent.GetAllEvents().OfType<WC9>().Where(g=>g.IsEntity&&Eligible(g)&&g.CardID is 1 or 1501&&g.Scale==29).ToArray();
  foreach(var g in cards){
  var attempts=new List<object>();
@@ -77,10 +101,10 @@ if(s.Context==EntityContext.Gen9){
 }
 var data=changes.Count==0?raw:copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray(),input)??throw new IOException("Readback");
 if(!read.ChecksumsValid||!read.IsVersionValid()||read.OT!=s.OT||read.ID32!=s.ID32||read.Gender!=s.Gender||read.Language!=s.Language||read.Version!=s.Version)throw new IOException("Identity");
-for(int i=0;i<read.SlotCount;i++){var p=read.GetBoxSlotAtIndex(i);if(changes.TryGetValue(i,out var d)){if(Digest(p)!=d||!Valid(p)||Size(p)!=255)throw new IOException("Changed "+i);}else if(Digest(p)!=Digest(s.GetBoxSlotAtIndex(i)))throw new IOException("Unrelated "+i);}
+for(int i=0;i<read.SlotCount;i++){var p=read.GetBoxSlotAtIndex(i);if(changes.TryGetValue(i,out var d)){if(Digest(p)!=d||!Valid(p))throw new IOException("Changed "+i);}else if(Digest(p)!=Digest(s.GetBoxSlotAtIndex(i)))throw new IOException("Unrelated "+i);}
 if(!Enumerable.Range(0,s.PartyCount).Select(i=>Digest(s.GetPartySlotAtIndex(i))).SequenceEqual(Enumerable.Range(0,read.PartyCount).Select(i=>Digest(read.GetPartySlotAtIndex(i)))))throw new IOException("Party");
 if(!s.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).SequenceEqual(read.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count)))))throw new IOException("Bag");
 if(!raw.SequenceEqual(File.ReadAllBytes(input)))throw new IOException("Input changed");
 File.WriteAllBytes(Path.Combine(output,Path.GetFileName(input)),data);
-File.WriteAllText(Path.Combine(output,"size-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,sha256=Hash(data),rows,zaRows,cardRows},new JsonSerializerOptions{WriteIndented=true}));
+File.WriteAllText(Path.Combine(output,"hyper-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,sha256=Hash(data),rows,zaRows,cardRows,htRows},new JsonSerializerOptions{WriteIndented=true}));
 Console.WriteLine(JsonSerializer.Serialize(new{game=s.Version.ToString(),changed=changes.Count,entries=rows.Count,za=zaRows.Count,cards=cardRows.Count}));
