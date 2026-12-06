@@ -2,6 +2,7 @@ using PKHeX.Core;
 using System.Text.Json;
 using System.Security.Cryptography;
 
+if(args.Length == 1 && args[0] == "max-size-constraint-test"){Console.WriteLine($"Joint constraint self-tests: {MaxSizeConstraint.SelfTest()}");return 0;}
 if(args.Length == 3 && args[0] == "native-size-seed-audit") return NativeSizeSeedAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "training-refine") return TrainingSizeAudit.Run(args[1],args[2],true);
 if(args.Length == 3 && args[0] == "training-size-audit") return TrainingSizeAudit.Run(args[1],args[2]);
