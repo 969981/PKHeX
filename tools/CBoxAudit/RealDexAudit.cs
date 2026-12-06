@@ -24,13 +24,40 @@ internal static class RealDexAudit
                 if(ok)formPass++;if(p.IsShiny){shinyChecked++;if(e.GetIsShinySeen(p.Form))shinyPass++;}
                 if(a){alphaChecked++;if(e.GetIsSeenAlpha())alphaPass++;}
                 status=ok?"FORM_AND_GENDER_REGISTERED":"FORM_FLAG_MISSING";
+            }else if(save is SAV7b gg){
+                int index=gg.Zukan.GetEntryIndex(p.Species,p.Form);
+                bool ok=gg.Zukan.GetSeen((ushort)(index+1),(p.Gender==1?1:0)+(p.IsShiny?2:0));
+                formChecked++;if(ok)formPass++;if(p.IsShiny){shinyChecked++;if(ok)shinyPass++;}
+                status=ok?"FORM_REGION_SEEN":"FORM_REGION_MISSING_OR_SHARED";
+            }else if(save is SAV8BS bs){
+                bs.Zukan.GetGenderFlags(p.Species,out bool m,out bool f,out bool ms,out bool fs);
+                bool gender=p.IsShiny?(p.Gender==0?ms:p.Gender==1?fs:ms&&fs):(p.Gender==0?m:p.Gender==1?f:m&&f);
+                bool ok=gender;
+                int fc=Zukan8b.GetFormCount(p.Species);
+                if(fc>0&&p.Form<fc)ok&=bs.Zukan.GetHasFormFlag(p.Species,p.Form,p.IsShiny);
+                formChecked++;if(ok)formPass++;if(p.IsShiny){shinyChecked++;if(ok)shinyPass++;}
+                status=ok?(fc>0?"FORM_AND_COLOR_SEEN":"GENDER_COLOR_SPECIES_SEEN"):"FORM_OR_GENDER_FLAG_MISSING";
+            }else if(save is SAV9SV sv){
+                if(sv.Zukan.GetDexIndex(p.Species).Index==0){outside++;status="OUTSIDE_DEX_INDEX";}
+                else {
+                    bool ok,sh;
+                    if(sv.Zukan.GetRevision()==(int)DexBlockMode9.Kitakami){
+                        var e=sv.Zukan.DexKitakami.Get(p.Species);
+                        ok=e.GetObtainedForm(p.Form)&&e.GetSeenForm(p.Form)&&e.GetIsGenderSeen(p.Gender);sh=e.GetIsModelSeen(true);
+                    }else{
+                        var e=sv.Zukan.DexPaldea.Get(p.Species);
+                        ok=e.IsCaught&&e.GetIsFormSeen(p.Form)&&e.GetIsGenderSeen(p.Gender);sh=e.GetSeenIsShiny();
+                    }
+                    formChecked++;if(ok)formPass++;if(p.IsShiny){shinyChecked++;if(sh)shinyPass++;}
+                    status=ok?"FORM_GENDER_SEEN":"FORM_OR_GENDER_FLAG_MISSING";
+                }
             }else if(save is SAV8SWSH sw){
                 if(!sw.Zukan.GetEntry(p.Species,out _)){outside++;status="OUTSIDE_DEX_INDEX";}
                 else{formChecked++;bool ok=sw.Zukan.GetSeenRegion(p.Species,p.Form,(p.Gender==1?1:0)+(p.IsShiny?2:0));if(ok)formPass++;if(p.IsShiny){shinyChecked++;if(ok)shinyPass++;}status=ok?"FORM_REGION_SEEN":"FORM_REGION_MISSING";}
             }
             log.WriteLine($"{i}\t{p.Species}\t{p.Form}\t{p.Gender}\t{p.IsShiny}\t{a}\t{valid}\t{s}\t{c}\t{status}");
         }
-        var json=JsonSerializer.Serialize(new {version=save.Version.ToString(),occupied,legal,seen,caught,formChecked,formPass,shinyChecked,shinyPass,alphaChecked,alphaPass,outside,limitation="Read-only audit of occupied slots; no assertion of complete dex or research tasks. LA shared form mappings may require review. ZA alpha flag is species-level."},new JsonSerializerOptions{WriteIndented=true});
+        var json=JsonSerializer.Serialize(new {version=save.Version.ToString(),occupied,legal,seen,caught,formChecked,formPass,shinyChecked,shinyPass,alphaChecked,alphaPass,outside,limitation="Read-only audit of occupied slots; no assertion of complete dex or research tasks. LA and LGPE shared form mappings may require review. ZA alpha and SV shiny flags are species-level. BDSP species without separate form flags are checked by gender/color."},new JsonSerializerOptions{WriteIndented=true});
         File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 }
