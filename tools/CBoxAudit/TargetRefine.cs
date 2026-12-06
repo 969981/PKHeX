@@ -11,7 +11,7 @@ internal static class TargetRefine
     static bool Identity(PKM p,SaveFile save,bool special)
     {
         if(RealCarrier.Own(p,save))return true;
-        return special&&p.Species is 670 or 801&&new LegalityAnalysis(p).EncounterOriginal is EncounterGift9a {IsFixedTrainer:true};
+        return special&&(p.Species is 670 or 801)&&p.CurrentHandler==1&&p.HandlingTrainerName==save.OT&&p.HandlingTrainerGender==save.Gender&&new LegalityAnalysis(p).EncounterOriginal is EncounterGift9a {IsFixedTrainer:true};
     }
     static void RepairZA(PA9 p)
     {
@@ -84,7 +84,7 @@ internal static class TargetRefine
                                 p.SetMoveset();p.HealPP();
                             }
                             if(p is PA8 la){la.ResetHeight();la.ResetWeight();}
-                            if(special&&p is PA9 za)RepairZA(za);
+                            if(special&&p is PA9 za){if(e is EncounterGift9a {IsFixedTrainer:true})za.UpdateHandler(tr);RepairZA(za);}
                             p.ResetPartyStats();p.RefreshChecksum();
                             if(!Valid(p)||!Equals(e,new LegalityAnalysis(p).EncounterOriginal)){reasons.Add(new LegalityAnalysis(p).Report().Replace('\t',' ').Replace('\n',' ').Replace('\r',' '));continue;}
                             // Keep original level when lawful; otherwise use smallest tested lawful level.
