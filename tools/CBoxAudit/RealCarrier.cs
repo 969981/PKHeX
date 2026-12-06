@@ -88,7 +88,16 @@ internal static class RealCarrier
             if(copy is SAV7b gg)gg.FixStoragePreWrite();
             var data=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray(),template)??throw new IOException("Readback failed");
             if(!read.ChecksumsValid||!read.IsVersionValid()||read.Version!=original.Version||read.OT!=original.OT||read.ID32!=original.ID32||read.Gender!=original.Gender||read.Language!=original.Language||!Party(read).SequenceEqual(party))throw new IOException("Carrier identity, checksum or party changed");
-            foreach(var (slot,hash) in originalBoxes)
+            if(original is SAV7b && original.PartyCount==0 && Enumerable.Range(0,original.SlotCount).All(i=>original.GetBoxSlotAtIndex(i).Species==0&&!original.IsBoxSlotOverwriteProtected(i)))
+            {
+                var occupied=Enumerable.Range(0,read.SlotCount).Select(i=>(slot:i,pk:read.GetBoxSlotAtIndex(i))).Where(x=>x.pk.Species!=0).ToArray();
+                if(occupied.Length!=expected.Count||occupied.Any(x=>!Valid(x.pk))||!occupied.Select(x=>Hash(Stored(x.pk))).Order().SequenceEqual(expected.Values.Order()))
+                    throw new IOException("LGPE compacted storage multiset mismatch");
+                using var actual=new StreamWriter(Path.Combine(output,$"actual-slots-{volume+1:D2}.tsv"));
+                actual.WriteLine("Slot\tSpecies\tForm\tShiny\tIVTotal\tOwnID\tStoredSHA256");
+                foreach(var x in occupied)actual.WriteLine($"{x.slot}\t{x.pk.Species}\t{x.pk.Form}\t{x.pk.IsShiny}\t{IV(x.pk)}\t{Own(x.pk,original)}\t{Hash(Stored(x.pk))}");
+            }
+            else foreach(var (slot,hash) in originalBoxes)
             {
                 var back=read.GetBoxSlotAtIndex(slot);
                 if(expected.TryGetValue(slot,out var wanted)){if(Hash(Stored(back))!=wanted||!Valid(back))throw new IOException("Inserted slot mismatch "+slot);}
