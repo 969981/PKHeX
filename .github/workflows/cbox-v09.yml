@@ -1,0 +1,75 @@
+name: CBOX V0.9 - cross-source missing form feasibility
+on:
+  push:
+    branches: [ci/cbox-v02]
+    paths: ['.github/workflows/cbox-v09.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [GE, GP, BD, SP, SW, SH, SL, VL, PLA, ZA]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: CBOX-V08-${{ matrix.game }}-audit
+          run-id: 47602764370
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Cindy-Switch-Wave2-*-max-CANDIDATES
+          run-id: 46800463350
+          github-token: ${{ github.token }}
+          path: source/wave2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Cindy-Switch-NativeV2-*-max-CANDIDATES
+          run-id: 46801696414
+          github-token: ${{ github.token }}
+          path: source/lgpe
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Cindy-Switch-AlphaV1-*-max-CANDIDATES
+          run-id: 46803747617
+          github-token: ${{ github.token }}
+          path: source/alpha
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cindy-Switch-V1-PLA-max-CANDIDATES
+          run-id: 46798669506
+          github-token: ${{ github.token }}
+          path: source/pla
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: CBOX-V05-*-gap-probe
+          run-id: 47600376638
+          github-token: ${{ github.token }}
+          path: source/v05
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: CBOX-V06-*-evolution
+          run-id: 47600882189
+          github-token: ${{ github.token }}
+          path: source/v06
+      - name: Audit exact target source feasibility without synthesizing trackers
+        run: dotnet run --project tools/CBoxAudit/CBoxAudit.csproj -c Release -- cross-source ${{ matrix.game }} baseline/selected-quality.tsv source output
+      - run: cat output/summary.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: CBOX-V09-${{ matrix.game }}-cross-source
+          path: output/
+          retention-days: 7
