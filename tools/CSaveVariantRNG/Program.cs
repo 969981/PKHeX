@@ -107,13 +107,58 @@ if(false && s.Context==EntityContext.Gen9a){
   rngRows.Add(new{slot=i,key=Key(g),species=src.Species,form=src.Form,oldIV=IV(src),newIV=bestIV,tries,seed=selected.ToString(),status=result});
  }
 }
+
+var nativeRows=new List<object>();
+if(s.Context==EntityContext.Gen9a){
+ var tr=new SimpleTrainerInfo(s.Version){OT=s.OT,ID32=s.ID32,Gender=s.Gender,Language=s.Language};
+ var seeds=File.ReadLines(args[1]).Where(l=>!string.IsNullOrWhiteSpace(l)).Select(l=>ulong.Parse(l.Split('\t').Last())).Distinct().ToArray();
+ var ids=all.Select(i=>s.GetBoxSlotAtIndex(i)).Select(p=>(p.EncryptionConstant,p.PID)).ToHashSet();
+ foreach(var target in new[]{(Species:(ushort)658,Alpha:false),(Species:(ushort)658,Alpha:true),(Species:(ushort)716,Alpha:false)}){
+ var probe=s.BlankPKM;probe.Species=target.Species;probe.Form=0;
+ var templates=EncounterMovesetGenerator.GenerateEncounters(probe,tr,Array.Empty<ushort>(),s.Version).OfType<IEncounterTemplate>().Where(e=>e.Species==target.Species&&e.Form==0&&e.Context==s.Context&&(e is EncounterSlot9a w&&w.IsAlpha==target.Alpha||e is EncounterStatic9a t&&t.IsAlpha==target.Alpha&&!t.IVs.IsSpecified)).OrderBy(e=>e.LevelMin).ToArray();
+ bool accepted=false;int tries=0;int written=-1;ulong selected=0;string chosen="";
+ foreach(var e in templates){
+ if(accepted)break;
+ var existing=all.FirstOrDefault(i=>s.GetBoxSlotAtIndex(i) is PA9 q&&q.Species==target.Species&&q.Form==0&&q.IsAlpha==target.Alpha&&!q.IsShiny&&IV(q)==186&&q.OriginalTrainerName==s.OT&&q.ID32==s.ID32&&new LegalityAnalysis(q).EncounterOriginal is not MysteryGift,-1);
+ if(existing>=0){accepted=true;written=existing;chosen="EXISTING";break;}
+ if(e is not IEncounterConvertible cv)continue;
+ var param=e switch {EncounterSlot9a w=>w.GetParams(PersonalTable.ZA[e.Species,e.Form],false,false),EncounterStatic9a t=>t.GetParams(PersonalTable.ZA[e.Species,e.Form]),_=>throw new IOException("Encounter")};
+ var candidate=(PA9)cv.ConvertToPKM(tr,strict);
+ var candidates=new List<(PA9 P,ulong Seed)>();
+ if(IV(candidate)==186)candidates.Add((candidate,0));
+ foreach(ulong seed in seeds){
+ tries++;
+ var q=(PA9)candidate.Clone();
+ if(!LumioseRNG.GenerateData(q,param,strict,seed)||IV(q)!=186||!LumioseRNG.Verify(q,param,seed))continue;
+ candidates.Add((q,seed));
+ }
+ for(int k=0;k<64&&candidates.Count==0;k++){
+ tries++;var q=(PA9)cv.ConvertToPKM(tr,strict);
+ if(IV(q)==186)candidates.Add((q,0));
+ }
+ foreach(var item in candidates){
+ var q=item.P;
+ q.HealPP();q.ResetPartyStats();q.RefreshChecksum();
+ var la=new LegalityAnalysis(q);
+ if(q.Species!=target.Species||q.Form!=0||q.IsAlpha!=target.Alpha||q.IsShiny||IV(q)!=186||q.OriginalTrainerName!=s.OT||q.ID32!=s.ID32||q.OriginalTrainerGender!=s.Gender||Tracker(q)||!Valid(q)||!Equals(e,la.EncounterOriginal)||ids.Contains((q.EncryptionConstant,q.PID)))continue;
+ if(cursor>=positions.Length)break;
+ int slot=positions[cursor];var trial=copy.Clone();
+ trial.SetBoxSlotAtIndex(q.Clone(),slot,EntityImportSettings.FromFlags(EntityImportFlags.Adapt|EntityImportFlags.Condition|EntityImportFlags.Checksum|EntityImportFlags.Dex));
+ var back=trial.GetBoxSlotAtIndex(slot);
+ if(!Valid(back)||!SameIdentity(q,back)||IV(back)!=186||q.PID!=back.PID||q.EncryptionConstant!=back.EncryptionConstant||!Equals(e,new LegalityAnalysis(back).EncounterOriginal))continue;
+ copy=trial;changes[slot]=Digest(back);ids.Add((back.EncryptionConstant,back.PID));cursor++;accepted=true;written=slot;selected=item.Seed;chosen=e.ToString()??"";break;
+ }
+ }
+ nativeRows.Add(new{species=target.Species,alpha=target.Alpha,templates=templates.Length,tries,slot=written,seed=selected.ToString(),source=chosen,status=accepted?(chosen=="EXISTING"?"EXISTING":"ADDED"):"UNRESOLVED"});
+ }
+}
 var names=new List<object>();if(copy is IBoxDetailName n&&s is not SAV7b){int seq=0;foreach(int b in positions.Take(cursor).Select(i=>i/s.BoxSlotCount).Distinct()){n.SetBoxName(b,$"Variant {++seq:D2}");names.Add(new{box=b+1,name=n.GetBoxName(b)});}}
 var data=changes.Count==0?raw:copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray(),input)??throw new IOException("Readback");
 if(!read.ChecksumsValid||!read.IsVersionValid()||read.OT!=s.OT||read.ID32!=s.ID32||read.Gender!=s.Gender||read.Language!=s.Language||read.Version!=s.Version)throw new IOException("Identity");
-for(int i=0;i<read.SlotCount;i++){var p=read.GetBoxSlotAtIndex(i);if(changes.TryGetValue(i,out var d)){if(Digest(p)!=d||!Valid(p)||!Native(p)||Tracker(p))throw new IOException("Changed "+i);}else if(Digest(p)!=Digest(s.GetBoxSlotAtIndex(i)))throw new IOException("Unrelated "+i);}
+for(int i=0;i<read.SlotCount;i++){var p=read.GetBoxSlotAtIndex(i);if(changes.TryGetValue(i,out var d)){if(Digest(p)!=d||!Valid(p)||(s.Context!=EntityContext.Gen9a&&!Native(p))||Tracker(p))throw new IOException("Changed "+i);}else if(Digest(p)!=Digest(s.GetBoxSlotAtIndex(i)))throw new IOException("Unrelated "+i);}
 if(!Enumerable.Range(0,s.PartyCount).Select(i=>Digest(s.GetPartySlotAtIndex(i))).SequenceEqual(Enumerable.Range(0,read.PartyCount).Select(i=>Digest(read.GetPartySlotAtIndex(i)))))throw new IOException("Party");
 if(!s.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).SequenceEqual(read.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count)))))throw new IOException("Bag");
 if(!raw.SequenceEqual(File.ReadAllBytes(input)))throw new IOException("Input changed");
 File.WriteAllBytes(Path.Combine(output,Path.GetFileName(input)),data);
-File.WriteAllText(Path.Combine(output,"variant-rng-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),added=added.Count,changed=changes.Count,sha256=Hash(data),variants=variantRows,newGifts=added,rng=rngRows,names},new JsonSerializerOptions{WriteIndented=true}));
+File.WriteAllText(Path.Combine(output,"variant-rng-audit.json"),JsonSerializer.Serialize(new{game=s.Version.ToString(),added=added.Count,changed=changes.Count,sha256=Hash(data),variants=variantRows,newGifts=added,rng=rngRows,native=nativeRows,names},new JsonSerializerOptions{WriteIndented=true}));
 Console.WriteLine(JsonSerializer.Serialize(new{game=s.Version.ToString(),added=added.Count,changed=changes.Count,variants=variantRows.Count,rng=rngRows.Count}));
