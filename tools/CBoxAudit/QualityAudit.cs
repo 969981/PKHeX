@@ -3,6 +3,11 @@ using System.Text.Json;
 
 internal static class QualityAudit
 {
+    static Nature Preferred(PKM p)
+    {
+        var pi=p.PersonalInfo;
+        return pi.ATK>=pi.SPA?(pi.SPE>=90?Nature.Jolly:Nature.Adamant):(pi.SPE>=90?Nature.Timid:Nature.Modest);
+    }
     static int IV(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
     static int EV(PKM p)=>p.EV_HP+p.EV_ATK+p.EV_DEF+p.EV_SPA+p.EV_SPD+p.EV_SPE;
     static bool Classified(string file)=>file.Split(Path.DirectorySeparatorChar).Any(x=>x is "A-Normal" or "B-Shiny" or "B-PendingLock" or "E-Alpha" or "F-NonAlpha");
@@ -33,7 +38,7 @@ internal static class QualityAudit
         }
         var pool=new Dictionary<(ushort,byte),List<PKM>>();
         int files=0,invalid=0,shiny=0,normal=0,missing=0,six=0,shiny6=0,selectedValid=0,modified=0,fixedSources=0;
-        var selection=new List<PKM>();
+        var selection=new List<PKM>();int preferredNative=0,preferredEffective=0,moveSlots=0,otMemoryPresent=0,htMemoryPresent=0,heldItemPresent=0;
         var diagnostic=new Dictionary<string,int>(); int form_trials=0,form_added_shiny=0,form_added_normal=0,alcremie_variants=0;
         var attempted=new Dictionary<string,int>();var accepted=new Dictionary<string,int>();var rejected=new Dictionary<string,int>();
         void Count(Dictionary<string,int> d,string key)=>d[key]=d.GetValueOrDefault(key)+1;
@@ -84,7 +89,7 @@ internal static class QualityAudit
         foreach(var k in targets.OrderBy(x=>x.Item1).ThenBy(x=>x.Item2))
         {
             if(!pool.TryGetValue(k,out var a)){missing++;log.WriteLine($"{k.Item1}\t{k.Item2}\tMISSING");continue;}
-            var p=a.OrderByDescending(x=>x.IsShiny).ThenByDescending(IV).ThenBy(x=>x.CurrentLevel).ThenByDescending(x=>x.Version==v).First().Clone();
+            var p=a.OrderByDescending(x=>x.IsShiny).ThenByDescending(IV).ThenByDescending(x=>x.Nature==Preferred(x)).ThenBy(x=>x.CurrentLevel).ThenByDescending(x=>x.Version==v).First().Clone();
             if(p.IsShiny){shiny++;if(IV(p)==186)shiny6++;}else normal++;
             if(IV(p)==186)six++;
             var before=p.Clone();var enc=new LegalityAnalysis(p).EncounterOriginal;
@@ -126,12 +131,23 @@ internal static class QualityAudit
             }
             if(enc is not MysteryGift && enc is not IFixedTrainer {IsFixedTrainer:true})
             {
+                if(save.Context is EntityContext.Gen8 or EntityContext.Gen8b or EntityContext.Gen8a or EntityContext.Gen9 or EntityContext.Gen9a)
+                    Try("PreferredStatNature",q=>q.StatAlignment=Preferred(q));
                 Try("SuggestedRelearn",q=>{
                     Span<ushort> moves=stackalloc ushort[4];moves.Clear();
                     new LegalityAnalysis(q).GetSuggestedRelearnMovesFromEncounter(moves);
                     q.SetRelearnMoves(moves);
                 });
-                if(p.Move1==0)Try("SuggestedCurrentMoves",q=>{q.SetMoveset();q.HealPP();});
+                if(p.Move1==0||p.Move2==0||p.Move3==0||p.Move4==0)
+                    Try("SuggestedCurrentMoves",q=>{
+                        Span<ushort> moves=stackalloc ushort[4];moves.Clear();
+                        new LegalityAnalysis(q).GetSuggestedCurrentMoves(moves);
+                        int CountMoves(PKM x)=>(x.Move1!=0?1:0)+(x.Move2!=0?1:0)+(x.Move3!=0?1:0)+(x.Move4!=0?1:0);
+                        int old=CountMoves(q);q.SetMoves(moves);q.HealPP();
+                        if(CountMoves(q)<old)throw new InvalidOperationException("Move count regressed");
+                    });
+                if(save.Context==EntityContext.Gen8 && p is IMemoryHT ht && p.CurrentHandler==1 && ht.HandlingTrainerMemory==0)
+                    Try("TradeMemoryHT8",q=>((IMemoryHT)q).SetTradeMemoryHT8());
             }
             if(p.Species==(ushort)Species.Alcremie && p is IFormArgument)
             {
@@ -142,6 +158,11 @@ internal static class QualityAudit
                 }
             }
             if(!Valid(p,save.Context)||!Same(before,p))throw new InvalidOperationException("Selected readback failed");
+            if(p.Nature==Preferred(p))preferredNative++;if(p.StatAlignment==Preferred(p))preferredEffective++;
+            moveSlots+=(p.Move1!=0?1:0)+(p.Move2!=0?1:0)+(p.Move3!=0?1:0)+(p.Move4!=0?1:0);
+            if(p is IMemoryOT ot && ot.OriginalTrainerMemory!=0)otMemoryPresent++;
+            if(p is IMemoryHT hm && hm.HandlingTrainerMemory!=0)htMemoryPresent++;
+            if(p.HeldItem!=0)heldItemPresent++;
             selectedValid++;selection.Add(p.Clone());if(ok.Count>0)modified++;
             string av=p is IAwakened aw?aw.AwakeningSum().ToString():"NA";
             string gv=p is IGanbaru g?string.Join(",",g.GV_HP+GanbaruExtensions.GetBias(p.IV_HP),g.GV_ATK+GanbaruExtensions.GetBias(p.IV_ATK),g.GV_DEF+GanbaruExtensions.GetBias(p.IV_DEF),g.GV_SPA+GanbaruExtensions.GetBias(p.IV_SPA),g.GV_SPD+GanbaruExtensions.GetBias(p.IV_SPD),g.GV_SPE+GanbaruExtensions.GetBias(p.IV_SPE)):"NA";
@@ -149,7 +170,7 @@ internal static class QualityAudit
         }
         if(shiny+normal+missing!=targets.Count)throw new InvalidOperationException("Target count invariant");
         var packing=PackSmoke(save,selection,output);
-        var json=JsonSerializer.Serialize(new {game,packing,targets=targets.Count,files,invalid,shiny,normal_only_unproven=normal,missing,selected_true6v=six,selected_shiny_true6v=shiny6,selected_valid_readback=selectedValid,selected_with_accepted_edits=modified,fixed_sources_preserved=fixedSources,form_trials,form_added_shiny,form_added_normal,alcremie_variants,attempted,accepted,rejected,diagnostic,final_ready=false,limitation="Merged real historical and neutral proof candidate files. Trial edits in memory only, no PKM export; accepted edits not necessarily changes or optimal competitive sets. No lock proof, no full gender/argument completeness; Alcremie decoration probes counted separately, no actual customer save writes. Source OT identity not changed."},new JsonSerializerOptions{WriteIndented=true});
+        var json=JsonSerializer.Serialize(new {game,packing,targets=targets.Count,files,invalid,shiny,normal_only_unproven=normal,missing,selected_true6v=six,selected_shiny_true6v=shiny6,selected_valid_readback=selectedValid,selected_with_accepted_edits=modified,fixed_sources_preserved=fixedSources,preferredNative,preferredEffective,moveSlots,otMemoryPresent,htMemoryPresent,heldItemPresent,form_trials,form_added_shiny,form_added_normal,alcremie_variants,attempted,accepted,rejected,diagnostic,final_ready=false,limitation="Merged real historical and neutral proof candidate files. Trial edits in memory only, no PKM export; accepted edits not necessarily changes or optimal competitive sets. No lock proof, no full gender/argument completeness; Alcremie decoration probes counted separately, no actual customer save writes. Source OT identity not changed."},new JsonSerializerOptions{WriteIndented=true});
         File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
 
@@ -157,7 +178,7 @@ internal static class QualityAudit
     {
         var slots=Enumerable.Range(0,save.SlotCount).Where(i=>!save.IsBoxSlotOverwriteProtected(i)&&save.GetBoxSlotAtIndex(i).Species==0).ToArray();
         if(slots.Length==0) return new {capacity=0,planned=selected.Count,verified=0,failed=selected.Count,reason="No safe slots in synthetic carrier"};
-        int volumes=(selected.Count+slots.Length-1)/slots.Length,verified=0,failed=0,dexSeen=0,dexCaught=0,dexFailures=0;
+        int volumes=(selected.Count+slots.Length-1)/slots.Length,verified=0,failed=0,dexSeen=0,dexCaught=0,dexFailures=0,dexOutOfScope=0,dexInScopeUnregistered=0,dexFormChecked=0,dexFormSeen=0;
         using var log=new StreamWriter(Path.Combine(output,"packing-plan.tsv"));
         log.WriteLine("Volume\tBox\tSlot\tSpecies\tForm\tColor\tIVTotal\tSlotReadback\tDexSeen\tDexCaught\tDetail");
         for(int volume=0;volume<volumes;volume++)
@@ -184,6 +205,7 @@ internal static class QualityAudit
                         var c=new byte[after.SIZE_STORED];after.WriteDecryptedDataStored(c);
                         if(!a.SequenceEqual(c)||!after.ChecksumValid)throw new InvalidOperationException("Dex write altered slot");
                         bool s=carrier.GetSeen(p.Species),t=carrier.GetCaught(p.Species);
+                        if(carrier is SAV8SWSH sw){if(!sw.Zukan.GetEntry(p.Species,out _)){dexOutOfScope++;detail="OUTSIDE_DEX_INDEX";}else{if(!s||!t)dexInScopeUnregistered++;dexFormChecked++;int region=(p.Gender==1?1:0)+(p.IsShiny?2:0);if(sw.Zukan.GetSeenRegion(p.Species,p.Form,region))dexFormSeen++;}}
                         seen=s.ToString();caught=t.ToString();if(s)dexSeen++;if(t)dexCaught++;
                     }
                     catch(Exception ex){dexFailures++;detail="DEX:"+ex.GetType().Name;}
@@ -192,6 +214,6 @@ internal static class QualityAudit
                 log.WriteLine($"{volume+1}\t{slot/carrier.BoxSlotCount+1}\t{slot%carrier.BoxSlotCount+1}\t{p.Species}\t{p.Form}\t{(p.IsShiny?"SHINY":"NORMAL_PENDING")}\t{IV(p)}\t{result}\t{seen}\t{caught}\t{detail}");
             }
         }
-        return new {capacity=slots.Length,box_count=save.BoxCount,slots_per_box=save.BoxSlotCount,volumes,planned=selected.Count,verified,failed,dex_seen_readback=dexSeen,dex_caught_readback=dexCaught,dexFailures,limitation="Synthetic carrier in-memory only. Species-level flags, not full form dex. No real save serialized, no customer entity bytes published. Ordinary dex candidates only, excludes separate event set."};
+        return new {capacity=slots.Length,box_count=save.BoxCount,slots_per_box=save.BoxSlotCount,volumes,planned=selected.Count,verified,failed,dex_seen_readback=dexSeen,dex_caught_readback=dexCaught,dexFailures,dexOutOfScope,dexInScopeUnregistered,dexFormChecked,dexFormSeen,limitation="Synthetic carrier in-memory only. Species-level flags, not full form dex. No real save serialized, no customer entity bytes published. Ordinary dex candidates only, excludes separate event set."};
     }
 }
