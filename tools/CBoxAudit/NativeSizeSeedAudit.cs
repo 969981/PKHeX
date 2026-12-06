@@ -9,7 +9,7 @@ internal static class NativeSizeSeedAudit
         var source=File.ReadAllBytes(path);var save=RealCarrier.Load(path);
         if(save.Version is not (GameVersion.PLA or GameVersion.ZA))throw new IOException("LA/ZA only");
         Directory.CreateDirectory(output);EncounterEvent.RefreshMGDB();
-        int cap=int.TryParse(Environment.GetEnvironmentVariable("CBOX_SIZE_SEEDS"),out var n)?Math.Clamp(n,1000,2000000):20000;
+        bool joint=Environment.GetEnvironmentVariable("CBOX_SIZE_JOINT")=="1";int cap=int.TryParse(Environment.GetEnvironmentVariable("CBOX_SIZE_SEEDS"),out var n)?Math.Clamp(n,1000,2000000):20000;
         int limit=int.TryParse(Environment.GetEnvironmentVariable("CBOX_SIZE_TARGETS"),out var lim)?Math.Clamp(lim,1,745):745;
         var selected=Environment.GetEnvironmentVariable("CBOX_SIZE_SLOTS")?.Split(',',StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToHashSet();
         var histogram=new long[256];var rejects=new Dictionary<string,int>();
@@ -41,7 +41,13 @@ internal static class NativeSizeSeedAudit
                     ulong seed=stream.Next();int first=(old.IsShiny?3+j%Math.Max(1,rolls-1):rolls+2);
                     if(param.FlawlessIVs<6&&param.Shiny==Shiny.Random){
                         int extra=param.FlawlessIVs==0?0:param.FlawlessIVs+(j/Math.Max(1,rolls-1))%12;
-                        if(!LAReverse6V.TrySample(first+extra,seed,out seed,6-param.FlawlessIVs))continue;
+                        if(joint){
+                            int ivStart=first+extra,count=6-param.FlawlessIVs;
+                            // Ability draw, optional gender draw and nature draw; rejection shifts are sampled.
+                            int genderDraw=ratio is PersonalInfo.RatioMagicGenderless or PersonalInfo.RatioMagicFemale or PersonalInfo.RatioMagicMale?0:1;
+                            int shift=(int)((seed>>8)&3);int carry=(int)(seed&7);
+                            if(!MaxSizeConstraint.TrySample(ivStart,count,ivStart+count+2+genderDraw+shift,carry,seed,out seed))continue;
+                        }else if(!LAReverse6V.TrySample(first+extra,seed,out seed,6-param.FlawlessIVs))continue;
                     }
                     trials++;attempts++;
                     if(!Overworld8aRNG.TryApplyFromSeed(p,crit,param,seed)||p.IVTotal!=186||p.IsShiny!=old.IsShiny)continue;fullHits++;
@@ -77,6 +83,6 @@ internal static class NativeSizeSeedAudit
             if(!success){failed++;Log("UNRESOLVED",why,"",attempts);}
         }
         if(!source.SequenceEqual(File.ReadAllBytes(path)))throw new IOException("Original modified");
-        var summary=JsonSerializer.Serialize(new{occupied,cap,limit,targets,unsupported,fixedIV,fixedSource,trials,fullHits,maxHits,verified,model,failed,histogram,rejects,limitation="Read-only bounded native entity seed search. LA scale mirrors generated height; ZA scale is generated. Gender, ability, moves, IV total, alignment and encounter preserved. Native nature, PID, EC and size may differ in candidates. Independent IV model not a full IV seed proof. No writes, no HOME or gameplay proof."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),summary);Console.WriteLine(summary);return 0;
+        var summary=JsonSerializer.Serialize(new{occupied,cap,limit,joint,targets,unsupported,fixedIV,fixedSource,trials,fullHits,maxHits,verified,model,failed,histogram,rejects,limitation="Read-only bounded native entity seed search. LA scale mirrors generated height; ZA scale is generated. Gender, ability, moves, IV total, alignment and encounter preserved. Native nature, PID, EC and size may differ in candidates. Independent IV model not a full IV seed proof. No writes, no HOME or gameplay proof."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),summary);Console.WriteLine(summary);return 0;
     }
 }
