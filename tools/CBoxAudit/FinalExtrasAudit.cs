@@ -66,7 +66,7 @@ internal static class FinalExtrasAudit
             var flags=props.Where(x=>x.GetValue(p) is true).Select(x=>x.Name).ToArray();
             var marks=flags.Where(x=>x.StartsWith("RibbonMark")||x.StartsWith("Mark")).ToArray();var ribbons=flags.Except(marks).ToArray();
             if(ribbons.Length>0)withRibbons++;ribbonFlags+=ribbons.Length;if(marks.Length>0)withMarks++;markFlags+=marks.Length;
-            var q=p.Clone();q.HealPP();bool full=PP(p)==PP(q);if(!full)ppNotFull++;
+            var q=p.Clone();q.HealPP();string fullPP=PP(q);bool full=PP(p)==fullPP;if(!full)ppNotFull++;
             string ppResult="UNCHANGED",friendResult="UNCHANGED";
             if(!fixedSource&&!full){q.RefreshChecksum();var check=new LegalityAnalysis(q);if(check.Valid&&Equals(enc,check.EncounterOriginal)){ppProbe++;ppResult="PASS";}else ppResult="REJECT";}
             if(p.CurrentFriendship==255)friendshipMax++;
@@ -78,7 +78,7 @@ internal static class FinalExtrasAudit
             if(p is IMemoryOT o){om=$"{o.OriginalTrainerMemory},{o.OriginalTrainerMemoryIntensity},{o.OriginalTrainerMemoryFeeling},{o.OriginalTrainerMemoryVariable}";if(o.OriginalTrainerMemory!=0)otMemory++;}
             if(p is IMemoryHT h){hm=$"{h.HandlingTrainerMemory},{h.HandlingTrainerMemoryIntensity},{h.HandlingTrainerMemoryFeeling},{h.HandlingTrainerMemoryVariable}";if(h.HandlingTrainerMemory!=0)htMemory++;}
             bool tracker=p is IHomeTrack {HasTracker:true};if(tracker)trackerPresent++;
-            log.WriteLine($"{i}\t{p.Species}\t{p.Form}\t{enc.GetType().Name}\t{fixedSource}\t{string.Join(",",ribbons)}\t{string.Join(",",marks)}\t{PP(p)}\t{PPUps(p)}\t{PP(q)}\t{p.OriginalTrainerFriendship}\t{p.HandlingTrainerFriendship}\t{p.CurrentFriendship}\t{om}\t{hm}\t{tracker}\t{ppResult}\t{friendResult}");
+            log.WriteLine($"{i}\t{p.Species}\t{p.Form}\t{enc.GetType().Name}\t{fixedSource}\t{string.Join(",",ribbons)}\t{string.Join(",",marks)}\t{PP(p)}\t{PPUps(p)}\t{fullPP}\t{p.OriginalTrainerFriendship}\t{p.HandlingTrainerFriendship}\t{p.CurrentFriendship}\t{om}\t{hm}\t{tracker}\t{ppResult}\t{friendResult}");
         }
         if(!source.SequenceEqual(File.ReadAllBytes(path)))throw new IOException("Source changed");
         var json=JsonSerializer.Serialize(new{occupied,legal,fixedSources,withRibbons,ribbonFlags,withMarks,markFlags,ppNotFull,friendshipMax,friendshipProbe,ppProbe,otMemory,htMemory,trackerPresent,defaultSeverity,strictSeverity="Invalid",sourceSHA256=Hash(source),limitation="Read-only inventory of current ribbons and marks, PP, friendship and memories. PP and friendship clone probes only, not maximum ribbon eligibility or memory-generation proof."},new JsonSerializerOptions{WriteIndented=true});
