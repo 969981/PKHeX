@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Security.Cryptography;
 
 if(args.Length == 3 && args[0] == "v74-variants") return V74Variants.Run(args[1],args[2]);
+if(args.Length == 3 && args[0] == "v75-quality") return V75Quality.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "v74-rng") return V74Rng.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "v73-builds") return V73Builds.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "v72-builds") return V72Builds.Run(args[1],args[2]);
