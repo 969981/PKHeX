@@ -37,7 +37,8 @@ internal static class Album65
   var present=prior.Where(p=>p.Species!=0).GroupBy(Key).ToDictionary(x=>x.Key,x=>x.First());
   var used=prior.Where(p=>p.Species!=0).Select(p=>(p.EncryptionConstant,p.PID)).ToHashSet();
   var targets=new Dictionary<(ushort S,byte F,uint A,byte G),PKM>();
-  bool collection=category is "collection" or "alpha" or "nonalpha";
+  bool supplement=category=="supplement";
+  bool collection=category is "collection" or "alpha" or "nonalpha" or "supplement";
   if(collection){
    foreach(var p in present.Values){
     if(p.Species is 649 or 386 or 647 or 493){
@@ -56,6 +57,7 @@ internal static class Album65
   int added=0,unresolved=0,attempts=0,normal=0,fallback=0;
   var expected=prior.ToArray();
   var free=new Queue<int>(Enumerable.Range(0,prior.Length).Where(i=>prior[i].Species==0&&!save.IsBoxSlotOverwriteProtected(i)));
+  if(supplement){if(save.Context!=EntityContext.Gen9||Enumerable.Range(0,prior.Length).Any(i=>prior[i].Species!=0&&save.IsBoxSlotOverwriteProtected(i)))throw new IOException("Supplement scope");free.Clear();for(int i=0;i<prior.Length;i++){if(save.IsBoxSlotOverwriteProtected(i))continue;copy.SetBoxSlotAtIndex(save.BlankPKM,i,EntityImportSettings.FromFlags(EntityImportFlags.Checksum));expected[i]=copy.GetBoxSlotAtIndex(i);free.Enqueue(i);}}
   using var audit=new StreamWriter(Path.Combine(output,"forms.tsv"));audit.WriteLine("Species\tForm\tArg\tGender\tStatus\tShiny\tAlpha\tIVTotal\tAttempts\tSource");
   foreach(var (k,src) in targets.OrderBy(x=>x.Key.G==2?0:1).ThenBy(x=>x.Key.S).ThenBy(x=>x.Key.F).ThenBy(x=>x.Key.G)){
    if(present.ContainsKey(k)){audit.WriteLine($"{k.S}\t{k.F}\t{k.A}\t{k.G}\tPRESENT");continue;}
@@ -67,6 +69,7 @@ internal static class Album65
      foreach(bool sh in new[]{true,false}){
       q=CoverageRefine.Generate(save,src,k.S,k.F,k.A,a,sh,used,out int n,k.G==2?null:k.G);tries+=n;
       if(q is not null&&Key(q)!=k)q=null;
+      if(q is null&&k.S==26&&save.Context==EntityContext.Gen7b){var pre=present.Values.FirstOrDefault(p=>p.Species==25&&p.Form==0&&p.Gender==k.G);if(pre is not null){q=CoverageRefine.Generate(save,pre,k.S,k.F,k.A,a,sh,used,out int retry,k.G);tries+=retry;if(q is not null&&Key(q)!=k)q=null;}}
       if(q is not null)break;
      }
      if(q is not null)break;
@@ -92,7 +95,7 @@ internal static class Album65
   using var boxlog=new StreamWriter(Path.Combine(output,"boxes.tsv"));boxlog.WriteLine("Box\tOldName\tNewName\tCount\tSpeciesFirst\tSpeciesLast\tMode");
   for(int b=0;b<copy.BoxCount;b++){
    var entries=Enumerable.Range(b*copy.BoxSlotCount,copy.BoxSlotCount).Select(i=>copy.GetBoxSlotAtIndex(i)).Where(p=>p.Species!=0).ToArray();
-   string prefix=category switch{"events"=>"配信","alpha"=>"头目","nonalpha"=>"普通","mixed_reference"=>"参考",_=>"图鉴"};
+   string prefix=category switch{"events"=>"配信","alpha"=>"头目","nonalpha"=>"普通","mixed_reference"=>"参考","supplement"=>"补充",_=>"图鉴"};
    string label=entries.Length==0?$"空盒{b+1:D2}":category=="events"?$"配信{b+1:D2}":$"{prefix}{b+1:D2}";
    string mode="VIRTUAL_ONLY";string old="";
    if(copy is IBoxDetailName n){old=n.GetBoxName(b);n.SetBoxName(b,label);label=n.GetBoxName(b);names[b]=label;mode="NATIVE";}
