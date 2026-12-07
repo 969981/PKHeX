@@ -16,6 +16,7 @@ if(args.Length == 3 && args[0] == "home-dual-mode") return FinalExtrasAudit.Home
 if(args.Length == 3 && args[0] == "friendship-ribbon-refine") return FriendshipRibbonRefine.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "achievement-refine") return AchievementRefine.Run(args[1],args[2]);
 if(args.Length == 4 && args[0] == "native-training-refine") return NativeTrainingRefine.Run(args[1],args[2],args[3]);
+if(args.Length == 5 && args[0] == "native-event64") return NativeEvent64.Run(args[1],args[2],args[3],args[4]);
 if(args.Length == 4 && args[0] == "coverage-refine") return CoverageRefine.Run(args[1],args[2],args[3]);
 if(args.Length == 3 && args[0] == "sv-six-refine") return SVSixRefine.Run(args[1],args[2]);
 if(args.Length == 4 && args[0] == "bdsp-initializer-audit") return BDSPInitializerAudit.Run(args[1],args[2],args[3]);
