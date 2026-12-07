@@ -30,7 +30,7 @@ internal static class FinalExtrasAudit
                     try{
                         ParseSettings.Settings=strict;
                         var tr=new SimpleTrainerInfo(save.Version){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=(int)lang};
-                        var p=g.ConvertToPKM(tr);p.RefreshChecksum();
+                        var p=(PK8)g.ConvertToPKM(tr);p.RefreshChecksum();
                         if(p.Species!=g.Species||p.Form!=g.Form||!p.ChecksumValid)continue;
                         // HOME is the acquisition origin, not direct acquisition in Sword/Shield.
                         // Probe a receiving game handler only for the specific OT-handler error.
