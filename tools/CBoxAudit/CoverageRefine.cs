@@ -28,7 +28,7 @@ internal static class CoverageRefine
   if(changed&&species!=1017){p.SetMoveset();if(species==647&&form==1&&!p.HasMove((int)Move.SecretSword))p.Move1=(ushort)Move.SecretSword;}
   p.HealPP();Refresh(p);return true;
  }
- static PKM? Generate(SaveFile save,PKM? example,ushort species,byte form,uint arg,bool wantAlpha,bool wantShiny,HashSet<(uint,uint)> used,out int attempts){
+ internal static PKM? Generate(SaveFile save,PKM? example,ushort species,byte form,uint arg,bool wantAlpha,bool wantShiny,HashSet<(uint,uint)> used,out int attempts,byte? requiredGender=null){
   attempts=0;
   var templates=new List<(IEncounterable E,GameVersion V)>();
   if(example is not null){var e=new LegalityAnalysis(example).EncounterOriginal;if(e is not MysteryGift&&e is not IFixedTrainer{IsFixedTrainer:true})templates.Add((e,example.Version));}
@@ -49,13 +49,13 @@ internal static class CoverageRefine
   foreach(var (e,v) in list){
    if(e is not IEncounterConvertible conv)continue;
    var tr=new SimpleTrainerInfo(v){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
-   var c=EncounterCriteria.Unrestricted with {Shiny=wantShiny?Shiny.Always:Shiny.Never};
+   var c=EncounterCriteria.Unrestricted with {Shiny=wantShiny?Shiny.Always:Shiny.Never,Gender=requiredGender is {} rg?(Gender)rg:Gender.Random};
    var strict=c with {IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
    foreach(var criterion in new[]{strict,c}){
     attempts++;
     try{
      var p=conv.ConvertToPKM(tr,criterion);
-     if(p.IsEgg||p.GetType()!=save.PKMType||p.IsShiny!=wantShiny||Alpha(p)!=wantAlpha||!RealCarrier.Own(p,save)||used.Contains((p.EncryptionConstant,p.PID)))continue;
+     if(p.IsEgg||p.GetType()!=save.PKMType||p.IsShiny!=wantShiny||requiredGender.HasValue&&p.Gender!=requiredGender.Value||Alpha(p)!=wantAlpha||!RealCarrier.Own(p,save)||used.Contains((p.EncryptionConstant,p.PID)))continue;
      var generatedSpecies=p.Species;var generatedForm=p.Form;
      if(generatedSpecies!=species||generatedForm!=form)p.CurrentLevel=(byte)100;
      FormSet(p,species,form,arg,example);
