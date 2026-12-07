@@ -45,11 +45,13 @@ internal static class SVSixRefine
   var used=new HashSet<ulong>();var changes=new Dictionary<int,PKM>();
   long limit=long.Parse(Environment.GetEnvironmentVariable("CBOX_SV_TRIALS")??"2000000");ulong salt=ulong.Parse(Environment.GetEnvironmentVariable("CBOX_SV_SALT")??"620001");
   bool apply=Environment.GetEnvironmentVariable("CBOX_SV_APPLY")=="1";
+  bool allowNature=Environment.GetEnvironmentVariable("CBOX_SV_ALLOW_NATURE")=="1";
+  bool allowTera=Environment.GetEnvironmentVariable("CBOX_SV_ALLOW_TERA")=="1";
   int target=0,pass=0,fixedIV=0,other=0;long trials=0;var types=new Dictionary<string,int>();
   var systems=new Dictionary<(int,int,int),System64?>();
   string? poolPath=Environment.GetEnvironmentVariable("CBOX_SV_POOL");
   var pool=poolPath is null?null:File.ReadLines(poolPath).Skip(1).Select(x=>x.Split('\t')).Select(x=>(F:int.Parse(x[0]),Seed:Convert.ToUInt32(x[1],16),Xor:int.Parse(x[2]))).ToArray();
-  using var log=new StreamWriter(Path.Combine(output,"sv-six.tsv"));log.WriteLine("Slot\tSpecies\tForm\tLevel\tOrigin\tFlawless\tShinyRule\tTrials\tSeed\tGF2Rank\tEC\tPID\tScaleBefore\tScaleAfter\tOldHash\tCandidateHash\tStatus");
+  using var log=new StreamWriter(Path.Combine(output,"sv-six.tsv"));log.WriteLine("Slot\tSpecies\tForm\tLevel\tOrigin\tFlawless\tShinyRule\tTrials\tSeed\tGF2Rank\tEC\tPID\tScaleBefore\tScaleAfter\tOldHash\tCandidateHash\tStatus\tNatureBefore\tNatureAfter\tTeraOriginalBefore\tTeraOriginalAfter\tStatAlignment\tEffectiveTera");
   for(int i=0;i<prior.Length;i++){
    if(prior[i] is not PK9 old||old.Species==0||old.IVTotal==186)continue;
    var a=new LegalityAnalysis(old);if(!a.Valid||!old.ChecksumValid)throw new IOException("Baseline illegal");
@@ -62,7 +64,7 @@ internal static class SVSixRefine
     :new GenerateParam9(e.Species,pi.Gender,f,1,0,0,0,0,tera!.Ability,tera.Shiny);
    var gem=((IGemType)e).TeraType;
    var c=EncounterCriteria.Unrestricted with{IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
-   int width=st is not null?64:32;target++;bool found=false;long count=0;ulong hit=0;int rank=-1;string hash="",ec="",pid="";byte newScale=old.Scale;
+   int width=st is not null?64:32;target++;bool found=false;long count=0;ulong hit=0;int rank=-1;string hash="",ec="",pid="";byte newScale=old.Scale;Nature newNature=old.Nature;MoveType newTera=old.TeraTypeOriginal;
    var g=old.Clone();
    var selected=pool is null?null:pool.Where(x=>x.F==f&&(x.Xor==0)==(old.ShinyXor==0)).Select(x=>x.Seed).Distinct().ToArray();
    for(long j=0;j<(selected is null?limit:selected.Length);j++){
@@ -72,24 +74,25 @@ internal static class SVSixRefine
     ulong seed=selected is not null?selected[j]:sys is not null&&j%8!=7?Sample(sys,mixed):width==32?(uint)mixed:mixed;
     if(width==32&&seed>=uint.MaxValue||used.Contains(seed))continue;
     if(tera is not null&&!tera.CanBeEncountered((uint)seed)||dist is not null&&!dist.CanBeEncountered((uint)seed))continue;
-    if(Tera9RNG.GetTeraType(seed,gem,e.Species,e.Form)!=(byte)old.TeraTypeOriginal)continue;
+    var originalTera=(MoveType)Tera9RNG.GetTeraType(seed,gem,e.Species,e.Form);
+    if(originalTera!=old.TeraTypeOriginal&&!allowTera)continue;
     if(!Encounter9RNG.GenerateData(g,param,c,seed)||g.IVTotal!=186)continue;
     if(st is not null){if(st.Gender!=FixedGenderUtil.GenderRandom)g.Gender=st.Gender;if(st.Nature.IsFixed)g.Nature=st.Nature;}
-    if(g.IsShiny!=old.IsShiny||(g.ShinyXor==0)!=(old.ShinyXor==0)||g.Gender!=old.Gender||g.Nature!=old.Nature||occupied.Contains((g.EncryptionConstant,g.PID)))continue;
+    if(g.IsShiny!=old.IsShiny||(g.ShinyXor==0)!=(old.ShinyXor==0)||g.Gender!=old.Gender||!allowNature&&g.Nature!=old.Nature||occupied.Contains((g.EncryptionConstant,g.PID)))continue;
     // Preserve the current ability and mint alignment. Native raid validation allows legal Capsule/Patch changes.
     if((old.Scale==0||old.Scale==255)&&g.Scale!=old.Scale)continue;
     if(st is null&&!Encounter9RNG.IsMatch(g,param,seed))continue;
-    var q=old.Clone();q.EncryptionConstant=g.EncryptionConstant;q.PID=g.PID;q.IV_HP=q.IV_ATK=q.IV_DEF=q.IV_SPA=q.IV_SPD=q.IV_SPE=31;q.HyperTrainFlags=0;q.HeightScalar=g.HeightScalar;q.WeightScalar=g.WeightScalar;q.Scale=g.Scale;q.ResetPartyStats();
-    if(!Valid(q,e)||q.CurrentLevel!=old.CurrentLevel||st is null&&!Encounter9RNG.IsMatch(q,param,seed))continue;
+    var q=old.Clone();q.EncryptionConstant=g.EncryptionConstant;q.PID=g.PID;q.IV_HP=q.IV_ATK=q.IV_DEF=q.IV_SPA=q.IV_SPD=q.IV_SPE=31;q.HyperTrainFlags=0;q.HeightScalar=g.HeightScalar;q.WeightScalar=g.WeightScalar;q.Scale=g.Scale;q.Nature=g.Nature;q.TeraTypeOriginal=originalTera;if(q.TeraType!=old.TeraType)q.TeraTypeOverride=old.TeraType;q.ResetPartyStats();
+    if(!Valid(q,e)||q.CurrentLevel!=old.CurrentLevel||q.StatAlignment!=old.StatAlignment||q.TeraType!=old.TeraType||st is null&&!Encounter9RNG.IsMatch(q,param,seed))continue;
     var replay=old.Clone();if(!Encounter9RNG.GenerateData(replay,param,c,seed)||replay.IVTotal!=186||replay.PID!=q.PID||replay.EncryptionConstant!=q.EncryptionConstant||replay.HeightScalar!=q.HeightScalar||replay.WeightScalar!=q.WeightScalar||replay.Scale!=q.Scale)throw new IOException("Replay mismatch");
     if(apply){
-     var undo=q.Clone();undo.EncryptionConstant=old.EncryptionConstant;undo.PID=old.PID;undo.IV_HP=old.IV_HP;undo.IV_ATK=old.IV_ATK;undo.IV_DEF=old.IV_DEF;undo.IV_SPA=old.IV_SPA;undo.IV_SPD=old.IV_SPD;undo.IV_SPE=old.IV_SPE;undo.HyperTrainFlags=old.HyperTrainFlags;undo.HeightScalar=old.HeightScalar;undo.WeightScalar=old.WeightScalar;undo.Scale=old.Scale;undo.ResetPartyStats();undo.RefreshChecksum();var norm=old.Clone();norm.ResetPartyStats();norm.RefreshChecksum();
+     var undo=q.Clone();undo.EncryptionConstant=old.EncryptionConstant;undo.PID=old.PID;undo.IV_HP=old.IV_HP;undo.IV_ATK=old.IV_ATK;undo.IV_DEF=old.IV_DEF;undo.IV_SPA=old.IV_SPA;undo.IV_SPD=old.IV_SPD;undo.IV_SPE=old.IV_SPE;undo.HyperTrainFlags=old.HyperTrainFlags;undo.HeightScalar=old.HeightScalar;undo.WeightScalar=old.WeightScalar;undo.Scale=old.Scale;undo.Nature=old.Nature;undo.TeraTypeOriginal=old.TeraTypeOriginal;undo.TeraTypeOverride=old.TeraTypeOverride;undo.ResetPartyStats();undo.RefreshChecksum();var norm=old.Clone();norm.ResetPartyStats();norm.RefreshChecksum();
      if(!Stored(undo).SequenceEqual(Stored(norm)))throw new IOException("Unapproved bytes changed");
      copy.SetBoxSlotAtIndex(q,i,EntityImportSettings.FromFlags(EntityImportFlags.Checksum));var back=copy.GetBoxSlotAtIndex(i);if(!Stored(back).SequenceEqual(Stored(q))||!Valid(back,e))throw new IOException("Write mismatch");changes[i]=back;
     }
-    hit=seed;rank=sys?.Rank??-1;ec=q.EncryptionConstant.ToString("X8");pid=q.PID.ToString("X8");hash=H(q);newScale=q.Scale;used.Add(seed);occupied.Add((q.EncryptionConstant,q.PID));found=true;pass++;types[e.GetType().Name]=types.GetValueOrDefault(e.GetType().Name)+1;break;
+    hit=seed;rank=sys?.Rank??-1;ec=q.EncryptionConstant.ToString("X8");pid=q.PID.ToString("X8");hash=H(q);newScale=q.Scale;newNature=q.Nature;newTera=q.TeraTypeOriginal;used.Add(seed);occupied.Add((q.EncryptionConstant,q.PID));found=true;pass++;types[e.GetType().Name]=types.GetValueOrDefault(e.GetType().Name)+1;break;
    }
-   trials+=count;log.WriteLine($"{i}\t{old.Species}\t{old.Form}\t{old.CurrentLevel}\t{e.GetType().Name}\t{f}\t{param.Shiny}\t{count}\t{(found?hit.ToString("X16"):"")}\t{rank}\t{ec}\t{pid}\t{old.Scale}\t{newScale}\t{H(old)}\t{hash}\t{(found?"PASS":"BOUNDED_NO_HIT")}");
+   trials+=count;log.WriteLine($"{i}\t{old.Species}\t{old.Form}\t{old.CurrentLevel}\t{e.GetType().Name}\t{f}\t{param.Shiny}\t{count}\t{(found?hit.ToString("X16"):"")}\t{rank}\t{ec}\t{pid}\t{old.Scale}\t{newScale}\t{H(old)}\t{hash}\t{(found?"PASS":"BOUNDED_NO_HIT")}\t{old.Nature}\t{newNature}\t{old.TeraTypeOriginal}\t{newTera}\t{old.StatAlignment}\t{old.TeraType}");
   }
   if(apply){
    var data=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray(),path)??throw new IOException("Readback");
@@ -99,6 +102,6 @@ internal static class SVSixRefine
    File.WriteAllBytes(Path.Combine(output,Path.GetFileName(path)),data);
   }
   if(!source.SequenceEqual(File.ReadAllBytes(path)))throw new IOException("Source changed");
-  var json=JsonSerializer.Serialize(new{target,pass,trials,fixedIV,other,changed=changes.Count,types,limit,salt,pool=poolPath is not null,limitation="Bounded GF2 seed search plus native PKHeX replay. Original levels, nature, gender, current ability, original tera, and extreme scale preserved. No simulator or HOME verification."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
+  var json=JsonSerializer.Serialize(new{target,pass,trials,fixedIV,other,changed=changes.Count,types,limit,salt,pool=poolPath is not null,allowNature,allowTera,limitation="Bounded GF2 seed search plus native PKHeX replay. Original level, gender, current ability, mint alignment, effective tera and extreme scale preserved. Native nature/tera can differ only under explicit development options. No simulator or HOME verification."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
  }
 }
