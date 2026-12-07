@@ -51,7 +51,7 @@ internal static class Refine66
   var tr=new SimpleTrainerInfo(source.Version){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=source.Language};
   for(int i=0;i<12;i++){
    try{var p=conv.ConvertToPKM(tr,EncounterCriteria.Unrestricted with{Shiny=Shiny.Never});if(p is not PA9 z||z.IsShiny||z.Species!=665||z.Form!=source.Form||used.Contains((z.EncryptionConstant,z.PID)))continue;
-    z.MetDate=source.MetDate;z.Species=666;z.Form=source.Form;z.CurrentLevel=(byte)Math.Max(12,z.CurrentLevel);z.Nickname=SpeciesName.GetSpeciesNameGeneration(666,z.Language,z.Generation);z.IsNicknamed=false;
+    z.MetDate=source.MetDate;z.Species=666;z.Form=source.Form;z.CurrentLevel=(byte)Math.Max(12,(int)z.CurrentLevel);z.Nickname=SpeciesName.GetSpeciesNameGeneration(666,z.Language,z.Generation);z.IsNicknamed=false;
     z.SetMoveset();z.HealPP();z.SetPlusFlags(z.PersonalInfo,PlusRecordApplicatorOption.LegalCurrentTM);
     if(Valid(z,enc))return z;
     z.RefreshAbility(z.AbilityNumber==4?2:z.AbilityNumber==2?1:0);if(Valid(z,enc))return z;
