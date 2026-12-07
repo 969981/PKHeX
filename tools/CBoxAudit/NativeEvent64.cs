@@ -51,8 +51,8 @@ internal static class NativeEvent64
   var bag=save.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).ToArray();
   var used=before.Where(p=>p.Species!=0).Select(p=>(p.EncryptionConstant,p.PID)).ToHashSet();
   var expected=new Dictionary<int,PKM>();var empty=new Queue<int>();int kept=0,added=0,failed=0,corrected=0,unknown=0,excluded=0;
-  using var log=new StreamWriter(Path.Combine(output,"events.tsv"));log.WriteLine("Slot\tCardType\tCardID\tSpecies\tForm\tOT\tLanguage\tOldDate\tNewDate\tDateStatus\tResult\tEC\tPID");
-  void Log(int slot,MysteryGift g,PKM? p,DateOnly? old,string status,string result)=>log.WriteLine($"{slot}\t{g.GetType().Name}\t{g.CardID}\t{g.Species}\t{g.Form}\t{p?.OriginalTrainerName}\t{p?.Language}\t{old:yyyy-MM-dd}\t{p?.MetDate:yyyy-MM-dd}\t{status}\t{result}\t{p?.EncryptionConstant:X8}\t{p?.PID:X8}");
+  using var log=new StreamWriter(Path.Combine(output,"events.tsv"));log.WriteLine("Slot\tCardType\tCardID\tSpecies\tForm\tOT\tLanguage\tOldDate\tNewDate\tDateStatus\tResult\tEC\tPID\tEggDate\tIsEgg");
+  void Log(int slot,MysteryGift g,PKM? p,DateOnly? old,string status,string result)=>log.WriteLine($"{slot}\t{g.GetType().Name}\t{g.CardID}\t{g.Species}\t{g.Form}\t{p?.OriginalTrainerName}\t{p?.Language}\t{old:yyyy-MM-dd}\t{p?.MetDate:yyyy-MM-dd}\t{status}\t{result}\t{p?.EncryptionConstant:X8}\t{p?.PID:X8}\t{p?.EggMetDate:yyyy-MM-dd}\t{p?.IsEgg}");
   for(int i=0;i<before.Length;i++){
    var p=before[i];if(p.Species==0){if(!save.IsBoxSlotOverwriteProtected(i))empty.Enqueue(i);continue;}
    if(!Valid(p))throw new IOException("Baseline illegal");
@@ -69,10 +69,11 @@ internal static class NativeEvent64
    if(!Stored(p).SequenceEqual(Stored(q))){copy.SetBoxSlotAtIndex(q,i,EntityImportSettings.FromFlags(EntityImportFlags.Checksum));expected[i]=copy.GetBoxSlotAtIndex(i);corrected++;}
    kept++;Log(i,g,q,old,st,"PRESERVED");
   }
-  if(mode=="new"||mode=="caps"){
-   var chosen=mode=="caps"?cards.Where(g=>g.Species==25&&g.Form is >=1 and <=7 or 9).GroupBy(g=>g.Form).Select(g=>g.OrderBy(x=>x.CardID is >=1627 and <=1634?0:1).First()).ToArray():cards;
+  if(mode=="new"||mode=="caps"||mode=="forms"){
+   var chosen=mode=="caps"?cards.Where(g=>g.Species==25&&g.Form is >=1 and <=7 or 9).GroupBy(g=>g.Form).Select(g=>g.OrderBy(x=>x.CardID is >=1627 and <=1634?0:1).First()).ToArray():mode=="forms"?cards.Where(g=>g is not WB8 {CardID:1701}&&!before.Any(p=>p.Species==g.Species&&p.Form==g.Form)).OrderByDescending(g=>g.Shiny.IsShiny()).ToArray():cards;
    foreach(var g in chosen){
     if(mode=="caps"&&before.Any(p=>p.Species==25&&p.Form==g.Form))continue;
+    if(mode=="forms"&&expected.Values.Any(p=>p.Species==g.Species&&p.Form==g.Form))continue;
     if(empty.Count==0){failed++;Log(-1,g,null,null,"","CAPACITY");continue;}
     var q=Generate(g,save,dates,used,out var st);if(q is null){failed++;Log(-1,g,null,null,st,"UNRESOLVED");continue;}
     if(st=="DATE_UNVERIFIED")unknown++;
