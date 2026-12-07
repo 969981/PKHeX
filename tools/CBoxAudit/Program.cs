@@ -14,6 +14,7 @@ if(args.Length == 4 && args[0] == "delivery-level-refine") return DeliveryLevelR
 if(args.Length == 3 && args[0] == "skill-record-refine") return SkillRecordRefine.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "home-dual-mode") return FinalExtrasAudit.Home(args[1],args[2]);
 if(args.Length == 3 && args[0] == "friendship-ribbon-refine") return FriendshipRibbonRefine.Run(args[1],args[2]);
+if(args.Length == 3 && args[0] == "achievement-refine") return AchievementRefine.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "final-extras-audit") return FinalExtrasAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "delivery-audit") return DeliveryAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "final-quality-audit") return FinalQualityAudit.Run(args[1],args[2]);
