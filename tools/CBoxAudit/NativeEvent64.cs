@@ -46,7 +46,7 @@ internal static class NativeEvent64
  public static int Run(string mode,string path,string datepath,string output){
   var bytes=File.ReadAllBytes(path);var save=RealCarrier.Load(path);var copy=save.Clone();Directory.CreateDirectory(output);EncounterEvent.RefreshMGDB();ParseSettings.Settings.HOMETransfer.HOMETransferTrackerNotPresent=Severity.Invalid;
   var dates=Dates(datepath);var cards=EncounterEvent.GetAllEvents().Where(g=>Native(g,save.Version)&&save.Personal.IsPresentInGame(g.Species,g.Form)).ToArray();
-  var before=Enumerable.Range(0,save.SlotCount).Select(save.GetBoxSlotAtIndex).ToArray();
+  var before=Enumerable.Range(0,save.SlotCount).Select(i=>save.GetBoxSlotAtIndex(i)).ToArray();
   var party=Enumerable.Range(0,save.PartyCount).Select(i=>Stored(save.GetPartySlotAtIndex(i))).ToArray();
   var bag=save.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).ToArray();
   var used=before.Where(p=>p.Species!=0).Select(p=>(p.EncryptionConstant,p.PID)).ToHashSet();
@@ -85,7 +85,7 @@ internal static class NativeEvent64
   var data=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray(),path)??throw new IOException("Readback");
   if(!read.ChecksumsValid||!read.IsVersionValid()||read.ID32!=save.ID32||read.OT!=save.OT||read.Gender!=save.Gender||read.Language!=save.Language||read.PartyCount!=party.Length||!read.Inventory.Pouches.SelectMany(p=>p.Items.Select(i=>(p.Type,i.Index,i.Count))).SequenceEqual(bag))throw new IOException("Carrier");
   for(int i=0;i<party.Length;i++)if(!Stored(read.GetPartySlotAtIndex(i)).SequenceEqual(party[i]))throw new IOException("Party");
-  var final=Enumerable.Range(0,read.SlotCount).Select(read.GetBoxSlotAtIndex).Where(p=>p.Species!=0).ToArray();
+  var final=Enumerable.Range(0,read.SlotCount).Select(i=>read.GetBoxSlotAtIndex(i)).Where(p=>p.Species!=0).ToArray();
   if(final.Any(p=>!Valid(p))||!final.Select(H).Order().SequenceEqual(expected.Values.Select(H).Order()))throw new IOException("Strict readback mismatch");
   if(mode is "new" or "dates"&&final.Any(p=>new LegalityAnalysis(p).EncounterOriginal is not MysteryGift m||!Native(m,save.Version)))throw new IOException("Non-native");
   if(!bytes.SequenceEqual(File.ReadAllBytes(path)))throw new IOException("Source changed");
