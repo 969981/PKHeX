@@ -37,7 +37,7 @@ internal static class RaidSixAudit
    var sh=n?.Shiny??nd!.Shiny;var ab=n?.Ability??nd!.Ability;
    var oldStatus=n is not null?n.TryGetSeed(old,out ulong oldSeed):nd!.TryGetSeed(old,out oldSeed);
    var tr=new SimpleTrainerInfo(save.Version){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
-   var g=old.Clone();bool found=false;long count=0;ulong hit=0;string ec="",pid="",hash="";
+   var g=old.Clone();int shinyOk=0,levelOk=0,ivOk=0,identityOk=0,seedOk=0,legalOk=0;string firstFailure="";bool found=false;long count=0;ulong hit=0;string ec="",pid="",hash="";
    var selected=pool is null?null:pool.GetValueOrDefault(f)??Array.Empty<ulong>();
    for(long j=0;j<(approved is null?(selected is null?limit:selected.Length):1);j++){
     count++;
@@ -50,13 +50,13 @@ internal static class RaidSixAudit
     if(used.Contains(seed))continue;
     var r=new Xoroshiro128Plus(seed);_ = r.NextInt();var tid=(uint)r.NextInt();var raw=(uint)r.NextInt();
     bool shiny=Xor(tid,raw)<16;if(sh==Shiny.Never)shiny=false;
-    if(shiny!=old.IsShiny)continue;
+    if(shiny!=old.IsShiny)continue;shinyOk++;
     if(n is not null){var (possible,force)=n.IsPossibleSeed(old,seed,true);if(!possible||force&&old.IsShiny)continue;}
-    if(n is not null)n.GenerateSeed64(g,tr,seed);else nd!.GenerateSeed64(g,tr,seed);
+    levelOk++;if(n is not null)n.GenerateSeed64(g,tr,seed);else nd!.GenerateSeed64(g,tr,seed);if(g.IVTotal==186)ivOk++;
     if(g.IVTotal!=186||g.IsShiny!=old.IsShiny||(g.ShinyXor==0)!=(old.ShinyXor==0)||g.Gender!=old.Gender||g.Nature!=old.Nature||g.Ability!=old.Ability||g.AbilityNumber!=old.AbilityNumber||occupied.Contains((g.EncryptionConstant,g.PID)))continue;
-    var q=old.Clone();q.EncryptionConstant=g.EncryptionConstant;q.PID=g.PID;q.IV_HP=q.IV_ATK=q.IV_DEF=q.IV_SPA=q.IV_SPD=q.IV_SPE=31;q.HyperTrainFlags=0;q.HeightScalar=g.HeightScalar;q.WeightScalar=g.WeightScalar;q.ResetPartyStats();
+    identityOk++;var q=old.Clone();q.EncryptionConstant=g.EncryptionConstant;q.PID=g.PID;q.IV_HP=q.IV_ATK=q.IV_DEF=q.IV_SPA=q.IV_SPD=q.IV_SPE=31;q.HyperTrainFlags=0;q.HeightScalar=g.HeightScalar;q.WeightScalar=g.WeightScalar;q.ResetPartyStats();
     bool verified=n is not null?n.Verify(q,seed):nd!.Verify(q,seed,old.MetLevel<nd.Level);
-    if(!verified||!Valid(q,e)||q.CurrentLevel!=old.CurrentLevel)continue;
+    if(!verified){if(firstFailure=="")firstFailure="Native verify false";continue;}seedOk++;if(!Valid(q,e)||q.CurrentLevel!=old.CurrentLevel){if(firstFailure=="")firstFailure=new LegalityAnalysis(q).Report().Replace('\n',' ').Replace('\r',' ');continue;}legalOk++;
     var replay=old.Clone();if(n is not null)n.GenerateSeed64(replay,tr,seed);else nd!.GenerateSeed64(replay,tr,seed);
     if(replay.IVTotal!=186||replay.PID!=q.PID||replay.EncryptionConstant!=q.EncryptionConstant||replay.HeightScalar!=q.HeightScalar||replay.WeightScalar!=q.WeightScalar||replay.Nature!=q.Nature||replay.Gender!=q.Gender||replay.AbilityNumber!=q.AbilityNumber)throw new IOException("Replay mismatch");
     if(approved is not null){
@@ -71,6 +71,7 @@ internal static class RaidSixAudit
     }
     used.Add(seed);occupied.Add((q.EncryptionConstant,q.PID));pass++;found=true;hit=seed;ec=q.EncryptionConstant.ToString("X8");pid=q.PID.ToString("X8");hash=H(q);break;
    }
+   Console.WriteLine($"DIAG {i} {old.Species}: shiny={shinyOk} level={levelOk} iv={ivOk} identity={identityOk} verify={seedOk} legal={legalOk} first={firstFailure}");
    trials+=count;log.WriteLine($"{i}\t{old.Species}\t{old.Form}\t{old.CurrentLevel}\t{old.MetLevel}\t{e.Name}\t{f}\t{sh}\t{ab}\t{oldStatus}\t{oldSeed:X16}\t{count}\t{(found?hit.ToString("X16"):"")}\t{ec}\t{pid}\t{H(old)}\t{hash}\t{(found?"PASS":"BOUNDED_NO_HIT")}");
   }
   if(approved is not null){
