@@ -11,23 +11,28 @@ internal static class CoverageRefine
  static bool SameOrigin(PKM p,IEncounterable e)=>Equals(e,new LegalityAnalysis(p).EncounterOriginal);
  static bool Pair(GameVersion v,GameVersion w)=>v==w|| (v is GameVersion.GP or GameVersion.GE)&&(w is GameVersion.GP or GameVersion.GE)||(v is GameVersion.BD or GameVersion.SP)&&(w is GameVersion.BD or GameVersion.SP)||(v is GameVersion.SW or GameVersion.SH)&&(w is GameVersion.SW or GameVersion.SH)||(v is GameVersion.SL or GameVersion.VL)&&(w is GameVersion.SL or GameVersion.VL);
  static void Refresh(PKM p){if(p is PA8 la){la.ResetHeight();la.ResetWeight();}p.ResetPartyStats();if(p is PB7 b)b.ResetCalculatedValues();p.RefreshChecksum();}
- static int Mask(byte f){for(int i=1;i<=3500;i++)if(FormItem.GetFormOgerpon(i)==f)return i;return 0;}
+ static int Mask(byte f)=>FormItem.GetItemOgerpon(f);
  static bool FormSet(PKM p,ushort species,byte form,uint arg,PKM? example){
   bool changed=p.Species!=species||p.Form!=form;int ability=p.AbilityNumber;p.Species=species;p.Form=form;
   if(changed){p.Nickname=SpeciesName.GetSpeciesNameGeneration(species,p.Language,p.Generation);p.IsNicknamed=false;p.RefreshAbility(ability==4?2:ability==2?1:0);}
   if(p is IFormArgument fa){if(species==869)fa.FormArgument=arg;else if(example is IFormArgument ea)fa.FormArgument=ea.FormArgument;}
-  if(species==1017){p.HeldItem=Mask(form);if(p is PK9 pk){pk.TeraTypeOriginal=(MoveType)(form switch{0=>11,1=>10,2=>9,3=>5,_=>11});pk.TeraTypeOverride=(MoveType)19;}}
+  if(species==1017){p.HeldItem=Mask(form);if(p is PK9 pk){pk.TeraTypeOverride=form switch{0=>(MoveType)TeraTypeUtil.OverrideNone,1=>MoveType.Water,2=>MoveType.Fire,3=>MoveType.Rock,_=>MoveType.Grass};}}
   else if(example is not null)p.HeldItem=example.HeldItem;
   if(species==649)p.HeldItem=FormItem.GetItemGenesect(form);
+  if(species==493&&p is not PA8)p.HeldItem=FormItem.GetItemArceus(form,p.Format);
+  if(species==773)p.HeldItem=FormItem.GetItemSilvally(form);
+  if(species==487&&p is not PA8)p.HeldItem=form==1?(p.Format>=9?1779:112):0;
+  if(species==483&&p is PK9)p.HeldItem=form==1?1777:0;
+  if(species==484&&p is PK9)p.HeldItem=form==1?1778:0;
   if(species==647&&form==1&&!p.HasMove((int)Move.SecretSword))p.Move1=(ushort)Move.SecretSword;
-  if(changed){p.SetMoveset();if(species==647&&form==1&&!p.HasMove((int)Move.SecretSword))p.Move1=(ushort)Move.SecretSword;}
+  if(changed&&species!=1017){p.SetMoveset();if(species==647&&form==1&&!p.HasMove((int)Move.SecretSword))p.Move1=(ushort)Move.SecretSword;}
   p.HealPP();Refresh(p);return true;
  }
  static PKM? Generate(SaveFile save,PKM? example,ushort species,byte form,uint arg,bool wantAlpha,bool wantShiny,HashSet<(uint,uint)> used,out int attempts){
   attempts=0;
   var templates=new List<(IEncounterable E,GameVersion V)>();
   if(example is not null){var e=new LegalityAnalysis(example).EncounterOriginal;if(e is not MysteryGift&&e is not IFixedTrainer{IsFixedTrainer:true})templates.Add((e,example.Version));}
-  var versions=new[]{save.Version,example?.Version??save.Version}.Distinct().Where(v=>Pair(v,save.Version));
+  var versions=new[]{save.Version,example?.Version??save.Version,save.Version switch{GameVersion.GP=>GameVersion.GE,GameVersion.GE=>GameVersion.GP,GameVersion.BD=>GameVersion.SP,GameVersion.SP=>GameVersion.BD,GameVersion.SW=>GameVersion.SH,GameVersion.SH=>GameVersion.SW,GameVersion.SL=>GameVersion.VL,GameVersion.VL=>GameVersion.SL,_=>save.Version}}.Distinct().Where(v=>Pair(v,save.Version));
   foreach(var v in versions){
    var tr=new SimpleTrainerInfo(v){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
    foreach(byte gender in new byte[]{0,1,2}){
@@ -52,7 +57,7 @@ internal static class CoverageRefine
      var p=conv.ConvertToPKM(tr,criterion);
      if(p.IsEgg||p.GetType()!=save.PKMType||p.IsShiny!=wantShiny||Alpha(p)!=wantAlpha||!RealCarrier.Own(p,save)||used.Contains((p.EncryptionConstant,p.PID)))continue;
      var generatedSpecies=p.Species;var generatedForm=p.Form;
-     if(generatedSpecies!=species||generatedForm!=form)p.CurrentLevel=(byte)Math.Max(p.CurrentLevel,example?.CurrentLevel??100);
+     if(generatedSpecies!=species||generatedForm!=form)p.CurrentLevel=(byte)100;
      FormSet(p,species,form,arg,example);
      if(!Valid(p)||!SameOrigin(p,e))continue;
      // Use minimum tested legal level, without regressing the matched source encounter.
@@ -71,7 +76,7 @@ internal static class CoverageRefine
   return best;
  }
  static int[] Items(PKM p,SaveFile s){
-  if(p.Species==1017)return [Mask(p.Form)];
+  if(p.Species==1017&&p.Form!=0)return [Mask(p.Form)];
   if(s.Version==GameVersion.ZA){
    var m=new List<int>();if(p.Form==0||p.Species==670&&p.Form==5){for(byte f=1;f<32;f++){var id=ItemStorage9ZA.GetExpectedMegaStoneOrPrimalOrb(p.Species,f);if(id!=0&&!m.Contains(id))m.Add(id);}}
    m.AddRange(p.PersonalInfo.ATK>=p.PersonalInfo.SPA?new[]{270,234,220,217}:new[]{270,234,279,217});return m.ToArray();
