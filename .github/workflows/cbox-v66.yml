@@ -2,7 +2,7 @@ name: CBOX V6.6 normal albums
 on:
   push:
     branches: [ci/cbox-v62]
-    paths: ['.github/workflows/cbox-v66.yml','tools/CBoxAudit/Normal66.cs']
+    paths: ['.github/workflows/cbox-v66.yml','tools/CBoxAudit/Normal66.cs','tools/CBoxAudit/Refine66.cs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,6 @@ jobs:
       - run: dotnet publish tools/CBoxAudit/CBoxAudit.csproj -c Release -r linux-x64 --self-contained true -o publish
       - uses: actions/upload-artifact@v4
         with:
-          name: CBOX-V66-Linux-x64
+          name: CBOX-V66c-Linux-x64
           path: publish/
           retention-days: 3
