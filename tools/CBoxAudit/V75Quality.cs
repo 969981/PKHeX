@@ -29,7 +29,7 @@ internal static class V75Quality {
    bool protectedSlot=old.IsEgg||save.IsBoxSlotOverwriteProtected(i)||old is IHomeTrack{HasTracker:true};bool self=RealCarrier.Own(old,save)&&e is not (MysteryGift or IFixedTrainer{IsFixedTrainer:true});
    var criteria=EncounterCriteria.Unrestricted with{IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
    // Full candidate pool replay, retaining native template and actual rare form. No forced EC or form conversion.
-   if(!protectedSlot&&self&&old is PK9&&old.IVTotal!=186&&e is EncounterTera9 t&&old.Species is 925 or 982){
+   if(!protectedSlot&&self&&old is PK9 pk9&&old.IVTotal!=186&&e is EncounterTera9 t&&old.Species is 925 or 982){
     var pi=PersonalTable.SV[t.Species,t.Form];var param=new GenerateParam9(t.Species,pi.Gender,t.FlawlessIVCount,1,0,0,0,0,t.Ability,t.Shiny);
     var selected=pool.Where(x=>x.F==t.FlawlessIVCount&&(old.IsShiny?x.Xor<16&&(x.Xor==0)==(old.ShinyXor==0):x.Xor>=16)).ToArray();
     int encHit=0,sixHit=0,shinyHit=0,formHit=0,genderHit=0,nativeHit=0,legalHit=0,sameHit=0;string last="";rng="POOL_NO_MATCH";
@@ -40,9 +40,9 @@ internal static class V75Quality {
      bool rare=old.Species==925?old.Form==0:old.Form==1;
      if(t.Species!=old.Species&&((g.EncryptionConstant%100==0)!=rare))continue;formHit++;
      if(g.Gender!=old.Gender)continue;genderHit++;
-     if(old.Scale is 0 or 255&&g.Scale!=old.Scale)continue;
+     if(pk9.Scale is 0 or 255&&g.Scale!=pk9.Scale)continue;
      if(occupied.Contains((g.EncryptionConstant,g.PID)))continue;
-     var q=(PK9)old.Clone();q.EncryptionConstant=g.EncryptionConstant;q.PID=g.PID;q.IV_HP=q.IV_ATK=q.IV_DEF=q.IV_SPA=q.IV_SPD=q.IV_SPE=31;q.HyperTrainFlags=0;q.HeightScalar=g.HeightScalar;q.WeightScalar=g.WeightScalar;q.Scale=g.Scale;q.Nature=g.Nature;q.TeraTypeOriginal=(MoveType)Tera9RNG.GetTeraType(row.Seed,t.TeraType,t.Species,t.Form);if(q.TeraType!=old.TeraType)q.TeraTypeOverride=old.TeraType;Refresh(q);
+     var q=(PK9)old.Clone();q.EncryptionConstant=g.EncryptionConstant;q.PID=g.PID;q.IV_HP=q.IV_ATK=q.IV_DEF=q.IV_SPA=q.IV_SPD=q.IV_SPE=31;q.HyperTrainFlags=0;q.HeightScalar=g.HeightScalar;q.WeightScalar=g.WeightScalar;q.Scale=g.Scale;q.Nature=g.Nature;q.TeraTypeOriginal=(MoveType)Tera9RNG.GetTeraType(row.Seed,t.TeraType,t.Species,t.Form);if(q.TeraType!=pk9.TeraType)q.TeraTypeOverride=pk9.TeraType;Refresh(q);
      if(!Encounter9RNG.IsMatch(q,param,row.Seed))continue;nativeHit++;
      var check=new LegalityAnalysis(q);if(!check.Valid){last=Clean(check.Report());continue;}legalHit++;
      if(!Equals(e,check.EncounterOriginal)){last="Other encounter: "+check.EncounterOriginal.LongName;continue;}sameHit++;
