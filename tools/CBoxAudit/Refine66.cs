@@ -27,15 +27,39 @@ internal static class Refine66
     q.StatAlignment=orig.StatAlignment;q.Scale=q.HeightScalar;GV(q);Refresh(q);
     if(!Same(q,old)||!Size(q,old)||used.Contains((q.EncryptionConstant,q.PID))||!Overworld8aRNG.Verify(q,seed,param)||!Valid(q,enc))continue;hit=seed;return q;
    }
+  }else if(old is PA8 staticOld&&enc is EncounterStatic8a se){
+   byte ratio=se.Gender switch{0=>PersonalInfo.RatioMagicMale,1=>PersonalInfo.RatioMagicFemale,_=>PersonalTable.LA[se.Species,se.Form].Gender};
+   var param=new OverworldParam8a(se.IsAlpha,ratio,se.FlawlessIVCount,1,se.Shiny);
+   bool independent=se.Method==EncounterStatic8aCorrelation.Fixed;
+   model=independent?"LA_STATIC_INDEPENDENT_EC_MODEL":"LA_STATIC_CORRELATED";
+   if(se.Shiny.IsShiny()!=old.IsShiny&&se.Shiny!=Shiny.Random)return null;
+   for(int j=0;j<cap;j++){
+    ulong seed=stream.Next();int count=6-param.FlawlessIVs;
+    int first=3+param.FlawlessIVs+(param.FlawlessIVs==0?0:j%12);
+    if(count>0&&!LAReverse6V.TrySample(first,seed,out seed,count))continue;
+    trials++;
+    var q=staticOld.Clone();
+    if(!Overworld8aRNG.TryApplyFromSeed(q,c,param,seed)||q.IVTotal!=186)continue;
+    if(se.HasFixedHeight)q.HeightScalar=se.HeightScalar;
+    if(se.HasFixedWeight)q.WeightScalar=se.WeightScalar;
+    q.Scale=q.HeightScalar;q.StatAlignment=staticOld.StatAlignment;GV(q);Refresh(q);
+    if(!Overworld8aRNG.Verify(q,seed,param,se.HasFixedHeight,se.HasFixedWeight))continue;
+    if(independent)q.EncryptionConstant=old.EncryptionConstant;
+    Refresh(q);
+    if(!Same(q,old)||!Size(q,old)||(!independent&&used.Contains((q.EncryptionConstant,q.PID)))||!Valid(q,enc))continue;
+    if(independent&&q.PID==old.PID)continue;
+    if(used.Contains((q.EncryptionConstant,q.PID)))continue;
+    hit=seed;return q;
+   }
   }else if(old is PA9 pa&&enc is EncounterSlot9a or EncounterStatic9a or EncounterGift9a){
    var pi=PersonalTable.ZA[enc.Species,enc.Form];
    var param=enc switch{EncounterSlot9a x=>x.GetParams(pi,old.IsShiny,old.IsShiny),EncounterStatic9a x=>x.GetParams(pi,old.IsShiny,old.IsShiny),EncounterGift9a x=>x.GetParams(pi),_=>throw new IOException("Unsupported")};
    model=param.Correlation.ToString();var test=old.Clone();test.IV_HP=test.IV_ATK=test.IV_DEF=test.IV_SPA=test.IV_SPD=test.IV_SPE=31;
    if(param.IVs.IsSpecified&&!Legal.GetIsFixedIVSequenceValidSkipRand(param.IVs,test)){model="FIXED_IV";return null;}
    for(int j=0;j<cap;j++){ulong seed=stream.Next();
-    if(param.Correlation==LumioseCorrelation.Normal&&!param.IVs.IsSpecified&&param.FlawlessIVs<6){
-     int first=3;if(param.Shiny==Shiny.Random)first+=old.IsShiny?j%Math.Max(1,(int)param.RollCount):param.RollCount-1;
-     int extra=param.FlawlessIVs==0?0:param.FlawlessIVs+(j/Math.Max(1,(int)param.RollCount))%8;
+    if(param.Correlation is (LumioseCorrelation.Normal or LumioseCorrelation.PreApplyIVs or LumioseCorrelation.SkipTrainer)&&!param.IVs.IsSpecified&&param.FlawlessIVs<6){
+     int first=param.Correlation==LumioseCorrelation.SkipTrainer?2:3;if(param.Shiny==Shiny.Random)first+=old.IsShiny?j%Math.Max(1,(int)param.RollCount):param.RollCount-1;
+     int extra=param.Correlation==LumioseCorrelation.PreApplyIVs||param.FlawlessIVs==0?0:param.FlawlessIVs+(j/Math.Max(1,(int)param.RollCount))%8;
      if(!LAReverse6V.TrySample(first+extra,seed,out seed,6-param.FlawlessIVs))continue;
     }trials++;var q=pa.Clone();if(!LumioseRNG.GenerateData(q,param,c,seed)||q.IVTotal!=186)continue;
     q.StatAlignment=pa.StatAlignment;q.HyperTrainFlags=0;
@@ -73,7 +97,9 @@ internal static class Refine66
    targets++;var e=a.EncounterOriginal;var p=old.Clone();var edits=new List<string>();ulong seed=0;int n=0;string model="";
    if(p.IVTotal!=186&&p is PA8 or PA9){var q=Search(p,e,used,cap,out seed,out n,out model);trials+=n;if(q is not null){p=q;iv++;used.Add((p.EncryptionConstant,p.PID));edits.Add("NATIVE6V");}}
    void Try(string name,Action<PKM> change){var q=p.Clone();try{change(q);if(!Same(q,old)||!Valid(q,e)||Stored(q).SequenceEqual(Stored(p)))return;p=q;edits.Add(name);}catch(Exception){}}
-   if(p is IHyperTrain&&p.IVTotal!=186&&p is not PA8)Try("HT",q=>{var t=(IHyperTrain)q;t.HT_HP=q.IV_HP!=31;t.HT_ATK=q.IV_ATK!=31;t.HT_DEF=q.IV_DEF!=31;t.HT_SPA=q.IV_SPA!=31;t.HT_SPD=q.IV_SPD!=31;t.HT_SPE=q.IV_SPE!=31;});
+   if(Environment.GetEnvironmentVariable("CBOX_REFINE_IV_ONLY")=="1"&&edits.Count==0)continue;
+   if(Environment.GetEnvironmentVariable("CBOX_REFINE_IV_ONLY")!="1"&&p is IHyperTrain&&p.IVTotal!=186&&p is not PA8)Try("HT",q=>{var t=(IHyperTrain)q;t.HT_HP=q.IV_HP!=31;t.HT_ATK=q.IV_ATK!=31;t.HT_DEF=q.IV_DEF!=31;t.HT_SPA=q.IV_SPA!=31;t.HT_SPD=q.IV_SPD!=31;t.HT_SPE=q.IV_SPE!=31;});
+   if(Environment.GetEnvironmentVariable("CBOX_REFINE_IV_ONLY")!="1"){
    if(p is IAwakened)Try("AV200",q=>((IAwakened)q).AwakeningMaximize());
    if(p is IGanbaru)Try("GV10",GV);
    if(p is PK8 or PB8 or PK9 or PA9&&p.EVTotal!=510)Try("EV510",q=>{q.EV_HP=q.EV_ATK=q.EV_DEF=q.EV_SPA=q.EV_SPD=q.EV_SPE=0;var pi=q.PersonalInfo;if(pi.ATK>=pi.SPA)q.EV_ATK=252;else q.EV_SPA=252;if(pi.SPE>=75){q.EV_SPE=252;q.EV_HP=6;}else{q.EV_HP=252;q.EV_DEF=6;}});
@@ -85,6 +111,7 @@ internal static class Refine66
    if(p.MoveCount<4)Try("MOVES",q=>{Span<ushort> m=stackalloc ushort[4];m.Clear();new LegalityAnalysis(q).GetSuggestedCurrentMoves(m);var list=new[]{q.Move1,q.Move2,q.Move3,q.Move4}.Where(x=>x!=0).Concat(m.ToArray().Where(x=>x!=0)).Distinct().Take(4).ToList();while(list.Count<4)list.Add(0);q.SetMoves(list.ToArray());q.HealPP();});
    if(p.HeldItem==0&&save.Context is not (EntityContext.Gen7b or EntityContext.Gen8a)){
     foreach(var id in CoverageRefine.Items(p,save)){if(id==0||save.Version==GameVersion.ZA&&ItemStorage9ZA.IsUniqueHeldItem((ushort)id))continue;if(!inv.Pouches.Any(x=>x.CanContain((ushort)id)&&inv.IsLegal(x.Type,(ushort)id,1)))continue;Try("ITEM",q=>q.HeldItem=id);if(p.HeldItem!=0)break;}
+   }
    }
    if(edits.Contains("HT"))ht++;if(edits.Contains("EV510"))ev++;if(edits.Contains("GV10"))gv++;if(edits.Contains("AV200"))av++;if(edits.Contains("ITEM"))items++;
    if(edits.Count==0)continue;
