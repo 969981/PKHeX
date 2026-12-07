@@ -1,0 +1,22 @@
+name: CBOX V7.1 active build generation
+on:
+  push:
+    branches: [ci/cbox-v62]
+    paths:
+      - tools/CBoxAudit/Program.cs
+      - tools/CBoxAudit/RaidSixAudit.cs
+      - .github/workflows/cbox-v71.yml
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CBoxAudit/CBoxAudit.csproj -c Release -r linux-x64 --self-contained true -o publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CBOX-V71-Linux-x64
+          path: publish/
+          retention-days: 3
