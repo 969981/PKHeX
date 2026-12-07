@@ -19,34 +19,45 @@ internal static class FinalExtrasAudit
         relaxed.HOMETransfer.HOMETransferTrackerNotPresent=Severity.Fishy;
         var cards=EncounterEvent.GetAllEvents().ToArray();
         var langs=new[]{LanguageID.ChineseS,LanguageID.Japanese,LanguageID.English,LanguageID.ChineseT,LanguageID.Korean,LanguageID.French,LanguageID.German,LanguageID.Italian,LanguageID.Spanish};
-        int total=0,strictPass=0,relaxedPass=0,trackerOnly=0,other=0,attempts=0;
+        int total=0,strictPass=0,relaxedPass=0,trackerOnly=0,other=0,attempts=0,handlerCorrected=0;
         using var log=new StreamWriter(Path.Combine(output,"home-dual-mode.tsv"));
-        log.WriteLine("Index\tCardID\tSpecies\tForm\tLanguage\tTrackerPresent\tStrictValid\tStrictCard\tRelaxedValid\tRelaxedCard\tSHA256\tStrictReport\tRelaxedReport\tStatus");
+        log.WriteLine("Index\tCardID\tSpecies\tForm\tLanguage\tTrackerPresent\tStrictValid\tStrictCard\tRelaxedValid\tRelaxedCard\tSHA256\tStrictReport\tRelaxedReport\tStatus\tHandlerCorrection");
         try{
             for(int i=0;i<cards.Length;i++){
                 if(cards[i] is not WC8 {IsHOMEGift:true,IsEntity:true} g||g.Species==0||!save.Personal.IsPresentInGame(g.Species,g.Form))continue;
-                total++;string? best=null;int rank=-1;
+                total++;string? best=null;int rank=-1;bool bestCorrected=false;PK8? bestEntity=null;
                 foreach(var lang in langs){
                     try{
                         ParseSettings.Settings=strict;
                         var tr=new SimpleTrainerInfo(save.Version){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=(int)lang};
                         var p=g.ConvertToPKM(tr);p.RefreshChecksum();
                         if(p.Species!=g.Species||p.Form!=g.Form||!p.ChecksumValid)continue;
+                        // HOME is the acquisition origin, not direct acquisition in Sword/Shield.
+                        // Probe a receiving game handler only for the specific OT-handler error.
+                        var baseline=new LegalityAnalysis(p);bool corrected=false;
+                        if(p.CurrentHandler==0&&baseline.Report().Contains("Current handler cannot be the OT.",StringComparison.Ordinal)){
+                            var q=p.Clone();
+                            q.CurrentHandler=1;q.HandlingTrainerName=save.OT;q.HandlingTrainerGender=save.Gender;
+                            q.HandlingTrainerLanguage=(byte)save.Language;q.HandlingTrainerFriendship=p.OriginalTrainerFriendship;
+                            q.RefreshChecksum();p=q;corrected=true;
+                        }
                         var bytes=Stored(p);attempts++;
                         var a=new LegalityAnalysis(p);bool ac=IsCard(a,g);string ar=Clean(a.Report());
                         ParseSettings.Settings=relaxed;
                         var b=new LegalityAnalysis(p);bool bc=IsCard(b,g);string br=Clean(b.Report());
                         if(!bytes.SequenceEqual(Stored(p)))throw new IOException("Entity changed between settings");
                         bool sp=a.Valid&&ac,rp=b.Valid&&bc;int score=sp?3:rp?2:bc?1:0;
-                        if(score>rank){rank=score;best=$"{i}\t{g.CardID}\t{g.Species}\t{g.Form}\t{p.Language}\t{((IHomeTrack)p).HasTracker}\t{a.Valid}\t{ac}\t{b.Valid}\t{bc}\t{Hash(bytes)}\t{ar}\t{br}\t{(sp?"STRICT_PASS":rp?"RELAXED_PASS":"OTHER_FAILURE")}";}
+                        if(score>rank){rank=score;bestCorrected=corrected;bestEntity=p.Clone();best=$"{i}\t{g.CardID}\t{g.Species}\t{g.Form}\t{p.Language}\t{((IHomeTrack)p).HasTracker}\t{a.Valid}\t{ac}\t{b.Valid}\t{bc}\t{Hash(bytes)}\t{ar}\t{br}\t{(sp?"STRICT_PASS":rp?"RELAXED_PASS":"OTHER_FAILURE")}\t{corrected}";}
                         if(score>=2)break;
                     }catch(Exception ex){if(best is null)best=$"{i}\t{g.CardID}\t{g.Species}\t{g.Form}\tNA\tNA\tFalse\tFalse\tFalse\tFalse\tNA\t{Clean(ex.Message)}\tNA\tGENERATION_ERROR";}
                 }
                 if(rank==3){strictPass++;relaxedPass++;}else if(rank==2){relaxedPass++;trackerOnly++;}else other++;
+                if(rank>=2&&bestCorrected)handlerCorrected++;
+                if(rank>=2&&bestEntity is not null){var d=Path.Combine(output,"offline-candidates");Directory.CreateDirectory(d);File.WriteAllBytes(Path.Combine(d,$"{i:D4}-{g.CardID}-{g.Species}.pk8"),Stored(bestEntity));}
                 log.WriteLine(best??$"{i}\t{g.CardID}\t{g.Species}\t{g.Form}\tNA\tNA\tFalse\tFalse\tFalse\tFalse\tNA\tNA\tNA\tNO_CANDIDATE");
             }
         }finally{ParseSettings.Settings=original;}
-        var json=JsonSerializer.Serialize(new{game=save.Version.ToString(),total,strictPass,relaxedPass,trackerOnly,other,attempts,strictSeverity="Invalid",relaxedSeverity="Fishy",limitation="Same candidate bytes, only missing tracker severity changed. In-memory card conversions, not genuine redeemed gifts; no tracker generated or saved, no HOME server verification. Card match is card-key equivalence, not unique distribution identity."},new JsonSerializerOptions{WriteIndented=true});
+        var json=JsonSerializer.Serialize(new{game=save.Version.ToString(),total,strictPass,relaxedPass,trackerOnly,other,attempts,handlerCorrected,strictSeverity="Invalid",relaxedSeverity="Fishy",limitation="Same candidate bytes, only missing tracker severity changed. Separate offline card-conversion candidates, not genuine redeemed gifts. Receiving HT set only for the specific handler failure. No tracker generated or saved, no HOME server verification. Card match is card-key equivalence, not unique distribution identity."},new JsonSerializerOptions{WriteIndented=true});
         File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
     }
     public static int Run(string path,string output)
