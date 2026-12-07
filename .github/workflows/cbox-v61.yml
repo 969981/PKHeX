@@ -2,7 +2,7 @@ name: CBOX V6.1 - raid seed audit
 on:
   push:
     branches: [ci/cbox-v02]
-    paths: ['.github/workflows/cbox-v61.yml', 'tools/CBoxAudit/RaidSixAudit.cs']
+    paths: ['.github/workflows/cbox-v61.yml', 'tools/CBoxAudit/RaidSixAudit.cs', 'tools/CBoxAudit/BDSPInitializerAudit.cs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,6 @@ jobs:
       - run: ./publish/CBoxAudit max-size-constraint-test
       - uses: actions/upload-artifact@v4
         with:
-          name: CBOX-V61-Linux-x64
+          name: CBOX-V61b-Linux-x64
           path: publish/
           retention-days: 7
