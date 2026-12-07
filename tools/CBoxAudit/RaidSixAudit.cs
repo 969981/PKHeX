@@ -14,6 +14,11 @@ internal static class RaidSixAudit
   var prior=Enumerable.Range(0,save.SlotCount).Select(i=>save.GetBoxSlotAtIndex(i)).ToArray();
   var occupied=prior.Where(p=>p.Species!=0).Select(p=>(p.EncryptionConstant,p.PID)).ToHashSet();
   var used=new HashSet<ulong>();
+  string? approval=Environment.GetEnvironmentVariable("CBOX_RAID_APPROVED");
+  var approved=approval is null?null:File.ReadLines(approval).Skip(1).Select(x=>x.Split('\t')).Where(x=>x[17]=="PASS").ToDictionary(x=>int.Parse(x[0]));
+  var copy=save.Clone();var changes=new Dictionary<int,PKM>();
+  var bag=save.Inventory.Pouches.SelectMany(x=>x.Items.Select(i=>(x.Type,i.Index,i.Count))).ToArray();
+  var party=Enumerable.Range(0,save.PartyCount).Select(i=>Stored(save.GetPartySlotAtIndex(i))).ToArray();
   long limit=long.Parse(Environment.GetEnvironmentVariable("CBOX_RAID_TRIALS")??"20000000");
   ulong salt=ulong.Parse(Environment.GetEnvironmentVariable("CBOX_RAID_SALT")??"610001");
   int target=0,pass=0;long trials=0;
@@ -24,15 +29,15 @@ internal static class RaidSixAudit
    var e=la.EncounterOriginal;
    if(e is not EncounterStatic8N&&e is not EncounterStatic8ND)continue;
    if(!RealCarrier.Own(old,save)||old.IsEgg||old is IHomeTrack {HasTracker:true}||save.IsBoxSlotOverwriteProtected(i))continue;
-   target++;
+   target++;if(approved is not null&&!approved.ContainsKey(i))continue;
    var f=((IFlawlessIVCount)e).FlawlessIVCount;var nd=e as EncounterStatic8ND;var n=e as EncounterStatic8N;
    var sh=n?.Shiny??nd!.Shiny;var ab=n?.Ability??nd!.Ability;
    var oldStatus=n is not null?n.TryGetSeed(old,out ulong oldSeed):nd!.TryGetSeed(old,out oldSeed);
    var tr=new SimpleTrainerInfo(save.Version){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
    var g=old.Clone();bool found=false;long count=0;ulong hit=0;string ec="",pid="",hash="";
-   for(long j=0;j<limit;j++){
+   for(long j=0;j<(approved is null?limit:1);j++){
     count++;
-    ulong seed=Mix(salt+unchecked((ulong)j)*0x9E3779B97F4A7C15UL+old.EncryptionConstant);
+    ulong seed=approved is null?Mix(salt+unchecked((ulong)j)*0x9E3779B97F4A7C15UL+old.EncryptionConstant):Convert.ToUInt64(approved[i][12],16);
     if(used.Contains(seed))continue;
     var r=new Xoroshiro128Plus(seed);_ = r.NextInt();var tid=(uint)r.NextInt();var raw=(uint)r.NextInt();
     bool shiny=Xor(tid,raw)<16;if(sh==Shiny.Never)shiny=false;
@@ -45,11 +50,29 @@ internal static class RaidSixAudit
     if(!verified||!Valid(q,e)||q.CurrentLevel!=old.CurrentLevel)continue;
     var replay=old.Clone();if(n is not null)n.GenerateSeed64(replay,tr,seed);else nd!.GenerateSeed64(replay,tr,seed);
     if(replay.IVTotal!=186||replay.PID!=q.PID||replay.EncryptionConstant!=q.EncryptionConstant||replay.HeightScalar!=q.HeightScalar||replay.WeightScalar!=q.WeightScalar||replay.Nature!=q.Nature||replay.Gender!=q.Gender||replay.AbilityNumber!=q.AbilityNumber)throw new IOException("Replay mismatch");
+    if(approved is not null){
+     if(H(old)!=approved[i][15]||H(q)!=approved[i][16])throw new IOException("Approved hash mismatch");
+     var undo=q.Clone();undo.EncryptionConstant=old.EncryptionConstant;undo.PID=old.PID;
+     undo.IV_HP=old.IV_HP;undo.IV_ATK=old.IV_ATK;undo.IV_DEF=old.IV_DEF;undo.IV_SPA=old.IV_SPA;undo.IV_SPD=old.IV_SPD;undo.IV_SPE=old.IV_SPE;
+     undo.HyperTrainFlags=old.HyperTrainFlags;undo.HeightScalar=old.HeightScalar;undo.WeightScalar=old.WeightScalar;
+     undo.ResetPartyStats();undo.RefreshChecksum();var norm=old.Clone();norm.ResetPartyStats();norm.RefreshChecksum();
+     if(!Stored(undo).SequenceEqual(Stored(norm)))throw new IOException("Unapproved field changed");
+     copy.SetBoxSlotAtIndex(q,i,EntityImportSettings.FromFlags(EntityImportFlags.Checksum));var back=copy.GetBoxSlotAtIndex(i);
+     if(!Stored(back).SequenceEqual(Stored(q))||!Valid(back,e))throw new IOException("Slot mismatch");changes[i]=back;
+    }
     used.Add(seed);occupied.Add((q.EncryptionConstant,q.PID));pass++;found=true;hit=seed;ec=q.EncryptionConstant.ToString("X8");pid=q.PID.ToString("X8");hash=H(q);break;
    }
    trials+=count;log.WriteLine($"{i}\t{old.Species}\t{old.Form}\t{old.CurrentLevel}\t{old.MetLevel}\t{e.Name}\t{f}\t{sh}\t{ab}\t{oldStatus}\t{oldSeed:X16}\t{count}\t{(found?hit.ToString("X16"):"")}\t{ec}\t{pid}\t{H(old)}\t{hash}\t{(found?"PASS":"BOUNDED_NO_HIT")}");
   }
+  if(approved is not null){
+   if(changes.Count!=approved.Count)throw new IOException("Missing approved candidates");
+   var data=copy.Write().ToArray();var read=SaveUtil.GetSaveFile(data.ToArray(),path)??throw new IOException("Readback");
+   if(!read.ChecksumsValid||!read.IsVersionValid()||read.Version!=save.Version||read.ID32!=save.ID32||read.OT!=save.OT||read.Gender!=save.Gender||read.Language!=save.Language||read.PartyCount!=party.Length||!read.Inventory.Pouches.SelectMany(x=>x.Items.Select(i=>(x.Type,i.Index,i.Count))).SequenceEqual(bag))throw new IOException("Carrier");
+   for(int i=0;i<party.Length;i++)if(!Stored(read.GetPartySlotAtIndex(i)).SequenceEqual(party[i]))throw new IOException("Party");
+   for(int i=0;i<prior.Length;i++){var q=read.GetBoxSlotAtIndex(i);if(!Stored(q).SequenceEqual(Stored(changes.GetValueOrDefault(i)??prior[i])))throw new IOException("Slot");if(q.Species!=0&&(!q.ChecksumValid||!new LegalityAnalysis(q).Valid))throw new IOException("Strict legality");}
+   File.WriteAllBytes(Path.Combine(output,Path.GetFileName(path)),data);
+  }
   if(!source.SequenceEqual(File.ReadAllBytes(path)))throw new IOException("Source changed");
-  var json=JsonSerializer.Serialize(new{target,pass,trials,limit,salt,limitation="Read-only, finite search, explicit raid verification and deterministic replay; not proof of game session availability or HOME acceptance."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
+  var json=JsonSerializer.Serialize(new{target,pass,trials,limit,salt,changed=changes.Count,limitation="Finite search, explicit raid verification and deterministic replay; apply only exact approved hashes, not proof of game session availability or HOME acceptance."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
  }
 }
