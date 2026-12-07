@@ -47,6 +47,8 @@ internal static class SVSixRefine
   bool apply=Environment.GetEnvironmentVariable("CBOX_SV_APPLY")=="1";
   int target=0,pass=0,fixedIV=0,other=0;long trials=0;var types=new Dictionary<string,int>();
   var systems=new Dictionary<(int,int,int),System64?>();
+  string? poolPath=Environment.GetEnvironmentVariable("CBOX_SV_POOL");
+  var pool=poolPath is null?null:File.ReadLines(poolPath).Skip(1).Select(x=>x.Split('\t')).Select(x=>(F:int.Parse(x[0]),Seed:Convert.ToUInt32(x[1],16),Xor:int.Parse(x[2]))).ToArray();
   using var log=new StreamWriter(Path.Combine(output,"sv-six.tsv"));log.WriteLine("Slot\tSpecies\tForm\tLevel\tOrigin\tFlawless\tShinyRule\tTrials\tSeed\tGF2Rank\tEC\tPID\tScaleBefore\tScaleAfter\tOldHash\tCandidateHash\tStatus");
   for(int i=0;i<prior.Length;i++){
    if(prior[i] is not PK9 old||old.Species==0||old.IVTotal==186)continue;
@@ -62,11 +64,12 @@ internal static class SVSixRefine
    var c=EncounterCriteria.Unrestricted with{IV_HP=31,IV_ATK=31,IV_DEF=31,IV_SPA=31,IV_SPD=31,IV_SPE=31};
    int width=st is not null?64:32;target++;bool found=false;long count=0;ulong hit=0;int rank=-1;string hash="",ec="",pid="";byte newScale=old.Scale;
    var g=old.Clone();
-   for(long j=0;j<limit;j++){
+   var selected=pool is null?null:pool.Where(x=>x.F==f&&(x.Xor==0)==(old.ShinyXor==0)).Select(x=>x.Seed).Distinct().ToArray();
+   for(long j=0;j<(selected is null?limit:selected.Length);j++){
     count++;int extra=(int)(j%4);var key=((int)f,extra,width);if(!systems.TryGetValue(key,out var sys))systems[key]=sys=Solve(f,extra,width);
     ulong mixed=Mix(salt+(ulong)j*0x9E3779B97F4A7C15UL+old.EncryptionConstant);
     // Every eighth trial uses an unrestricted seed to cover other rejection sequences.
-    ulong seed=sys is not null&&j%8!=7?Sample(sys,mixed):width==32?(uint)mixed:mixed;
+    ulong seed=selected is not null?selected[j]:sys is not null&&j%8!=7?Sample(sys,mixed):width==32?(uint)mixed:mixed;
     if(width==32&&seed>=uint.MaxValue||used.Contains(seed))continue;
     if(tera is not null&&!tera.CanBeEncountered((uint)seed)||dist is not null&&!dist.CanBeEncountered((uint)seed))continue;
     if(Tera9RNG.GetTeraType(seed,gem,e.Species,e.Form)!=(byte)old.TeraTypeOriginal)continue;
@@ -96,6 +99,6 @@ internal static class SVSixRefine
    File.WriteAllBytes(Path.Combine(output,Path.GetFileName(path)),data);
   }
   if(!source.SequenceEqual(File.ReadAllBytes(path)))throw new IOException("Source changed");
-  var json=JsonSerializer.Serialize(new{target,pass,trials,fixedIV,other,changed=changes.Count,types,limit,salt,limitation="Bounded GF2 seed search plus native PKHeX replay. Original levels, nature, gender, current ability, original tera, and extreme scale preserved. No simulator or HOME verification."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
+  var json=JsonSerializer.Serialize(new{target,pass,trials,fixedIV,other,changed=changes.Count,types,limit,salt,pool=poolPath is not null,limitation="Bounded GF2 seed search plus native PKHeX replay. Original levels, nature, gender, current ability, original tera, and extreme scale preserved. No simulator or HOME verification."},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(Path.Combine(output,"summary.json"),json);Console.WriteLine(json);return 0;
  }
 }
