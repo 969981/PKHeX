@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Security.Cryptography;
 
 if(args.Length == 3 && args[0] == "v74-variants") return V74Variants.Run(args[1],args[2]);
+if(args.Length == 3 && args[0] == "v80-joint") return V80Joint.Run(args[1],args[2]);
+if(args.Length == 3 && args[0] == "v80-personal") return V80Knowledge.Audit(args[1],args[2]);
 if(args.Length == 3 && args[0] == "v79-joint") return V79Joint.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "v78-size") return V78Size.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "v77-size") return V77Size.Run(args[1],args[2]);
