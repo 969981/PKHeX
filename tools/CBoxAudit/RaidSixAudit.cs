@@ -23,7 +23,7 @@ internal static class RaidSixAudit
    var la=new LegalityAnalysis(old);if(!la.Valid||!old.ChecksumValid)throw new IOException("Baseline");
    var e=la.EncounterOriginal;
    if(e is not EncounterStatic8N&&e is not EncounterStatic8ND)continue;
-   if(!RealCarrier.Own(old,save)||old.IsEgg||old.HasTracker||save.IsBoxSlotOverwriteProtected(i))continue;
+   if(!RealCarrier.Own(old,save)||old.IsEgg||old is IHomeTrack {HasTracker:true}||save.IsBoxSlotOverwriteProtected(i))continue;
    target++;
    var f=((IFlawlessIVCount)e).FlawlessIVCount;var nd=e as EncounterStatic8ND;var n=e as EncounterStatic8N;
    var sh=n?.Shiny??nd!.Shiny;var ab=n?.Ability??nd!.Ability;
