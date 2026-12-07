@@ -17,6 +17,9 @@ internal static class RaidSixAudit
   string? approval=Environment.GetEnvironmentVariable("CBOX_RAID_APPROVED");
   var approved=approval is null?null:File.ReadLines(approval).Skip(1).Select(x=>x.Split('\t')).Where(x=>x[17]=="PASS").ToDictionary(x=>int.Parse(x[0]));
   var copy=save.Clone();var changes=new Dictionary<int,PKM>();
+  string? poolPath=Environment.GetEnvironmentVariable("CBOX_RAID_POOL");
+  var pool=poolPath is null?null:File.ReadLines(poolPath).Skip(1).Select(x=>x.Split('\t')).Select(x=>(F:int.Parse(x[0]),Seed:Convert.ToUInt64(x[1],16))).Distinct().GroupBy(x=>x.F).ToDictionary(x=>x.Key,x=>x.Select(z=>z.Seed).ToArray());
+  var global=Environment.GetEnvironmentVariable("CBOX_RAID_GLOBAL");if(global is not null)foreach(var row in File.ReadLines(global)){var x=row.Split('\t');occupied.Add((Convert.ToUInt32(x[0],16),Convert.ToUInt32(x[1],16)));}
   var bag=save.Inventory.Pouches.SelectMany(x=>x.Items.Select(i=>(x.Type,i.Index,i.Count))).ToArray();
   var party=Enumerable.Range(0,save.PartyCount).Select(i=>Stored(save.GetPartySlotAtIndex(i))).ToArray();
   long limit=long.Parse(Environment.GetEnvironmentVariable("CBOX_RAID_TRIALS")??"20000000");
@@ -35,11 +38,12 @@ internal static class RaidSixAudit
    var oldStatus=n is not null?n.TryGetSeed(old,out ulong oldSeed):nd!.TryGetSeed(old,out oldSeed);
    var tr=new SimpleTrainerInfo(save.Version){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=save.Language};
    var g=old.Clone();bool found=false;long count=0;ulong hit=0;string ec="",pid="",hash="";
-   for(long j=0;j<(approved is null?limit:1);j++){
+   var selected=pool is null?null:pool.GetValueOrDefault(f)??Array.Empty<ulong>();
+   for(long j=0;j<(approved is null?(selected is null?limit:selected.Length):1);j++){
     count++;
-    ulong seed=approved is null?Mix(salt+unchecked((ulong)j)*0x9E3779B97F4A7C15UL+old.EncryptionConstant):Convert.ToUInt64(approved[i][12],16);
+    ulong seed=approved is null?(selected is null?Mix(salt+unchecked((ulong)j)*0x9E3779B97F4A7C15UL+old.EncryptionConstant):selected[j]):Convert.ToUInt64(approved[i][12],16);
     // Constrain the native xoroshiro IV draws; preserve deterministic approved replay.
-    if(approved is null&&Environment.GetEnvironmentVariable("CBOX_RAID_GF2")=="1"&&f<6&&j%16!=15){
+    if(approved is null&&selected is null&&Environment.GetEnvironmentVariable("CBOX_RAID_GF2")=="1"&&f<6&&j%16!=15){
      int first=3+f+(int)(j%8);
      if(!LAReverse6V.TrySample(first,seed,out seed,6-f))continue;
     }
