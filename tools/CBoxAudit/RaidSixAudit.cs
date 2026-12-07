@@ -5,7 +5,19 @@ internal static class RaidSixAudit
 {
  static byte[] Stored(PKM p){var b=new byte[p.SIZE_STORED];p.WriteDecryptedDataStored(b);return b;}
  static string H(PKM p)=>Convert.ToHexString(SHA256.HashData(Stored(p)));
- static bool Valid(PKM p,IEncounterable e){p.RefreshChecksum();var a=new LegalityAnalysis(p);return p.ChecksumValid&&a.Valid&&Equals(e,a.EncounterOriginal);}
+ static bool Valid(PKM p,IEncounterable e,ulong seed=0){
+ p.RefreshChecksum();var a=new LegalityAnalysis(p);
+ if(!p.ChecksumValid||!a.Valid)return false;
+ if(Equals(e,a.EncounterOriginal))return true;
+ // A source selector can prefer a different matching raid when 6V overlaps.
+ // Limited to the two fossil species; prove the original template explicitly.
+ if(seed==0||p.Species is not (881 or 883)||e is not EncounterStatic8N n||n.Species!=p.Species||n.Form!=p.Form)return false;
+ var evo=new EvoCriteria{Species=p.Species,Form=p.Form,LevelMin=p.MetLevel,LevelMax=p.CurrentLevel};
+ var (possible,force)=n.IsPossibleSeed(p,seed,true);
+ bool proven=possible&&!force&&n.IsMatchExact(p,evo)&&n.GetMatchRating(p)==EncounterMatchRating.Match&&n.Verify(p,seed);
+ if(proven)Console.WriteLine($"SOURCE_OVERLAP original={e.Name}; selected={a.EncounterOriginal.Name}; species={p.Species}; seed={seed:X16}; exact=true; rating=Match; seed_verified=true");
+ return proven;
+}
  static ulong Mix(ulong x){x=(x^(x>>30))*0xBF58476D1CE4E5B9UL;x=(x^(x>>27))*0x94D049BB133111EBUL;return x^(x>>31);}
  static uint Xor(uint a,uint b){uint x=a^b;return (x^(x>>16))&65535;}
  public static int Run(string path,string output)
@@ -56,7 +68,7 @@ internal static class RaidSixAudit
     if(g.IVTotal!=186||g.IsShiny!=old.IsShiny||(g.ShinyXor==0)!=(old.ShinyXor==0)||g.Gender!=old.Gender||g.Nature!=old.Nature||g.Ability!=old.Ability||g.AbilityNumber!=old.AbilityNumber||occupied.Contains((g.EncryptionConstant,g.PID)))continue;
     identityOk++;var q=old.Clone();q.EncryptionConstant=g.EncryptionConstant;q.PID=g.PID;q.IV_HP=q.IV_ATK=q.IV_DEF=q.IV_SPA=q.IV_SPD=q.IV_SPE=31;q.HyperTrainFlags=0;q.HeightScalar=g.HeightScalar;q.WeightScalar=g.WeightScalar;q.ResetPartyStats();
     bool verified=n is not null?n.Verify(q,seed):nd!.Verify(q,seed,old.MetLevel<nd.Level);
-    if(!verified){if(firstFailure=="")firstFailure="Native verify false";continue;}seedOk++;if(!Valid(q,e)||q.CurrentLevel!=old.CurrentLevel){if(firstFailure=="")firstFailure=new LegalityAnalysis(q).Report().Replace('\n',' ').Replace('\r',' ');continue;}legalOk++;
+    if(!verified){if(firstFailure=="")firstFailure="Native verify false";continue;}seedOk++;if(!Valid(q,e,seed)||q.CurrentLevel!=old.CurrentLevel){if(firstFailure=="")firstFailure=new LegalityAnalysis(q).Report().Replace('\n',' ').Replace('\r',' ');continue;}legalOk++;
     var replay=old.Clone();if(n is not null)n.GenerateSeed64(replay,tr,seed);else nd!.GenerateSeed64(replay,tr,seed);
     if(replay.IVTotal!=186||replay.PID!=q.PID||replay.EncryptionConstant!=q.EncryptionConstant||replay.HeightScalar!=q.HeightScalar||replay.WeightScalar!=q.WeightScalar||replay.Nature!=q.Nature||replay.Gender!=q.Gender||replay.AbilityNumber!=q.AbilityNumber)throw new IOException("Replay mismatch");
     if(approved is not null){
@@ -67,7 +79,7 @@ internal static class RaidSixAudit
      undo.ResetPartyStats();undo.RefreshChecksum();var norm=old.Clone();norm.ResetPartyStats();norm.RefreshChecksum();
      if(!Stored(undo).SequenceEqual(Stored(norm)))throw new IOException("Unapproved field changed");
      copy.SetBoxSlotAtIndex(q,i,EntityImportSettings.FromFlags(EntityImportFlags.Checksum));var back=copy.GetBoxSlotAtIndex(i);
-     if(!Stored(back).SequenceEqual(Stored(q))||!Valid(back,e))throw new IOException("Slot mismatch");changes[i]=back;
+     if(!Stored(back).SequenceEqual(Stored(q))||!Valid(back,e,seed))throw new IOException("Slot mismatch");changes[i]=back;
     }
     used.Add(seed);occupied.Add((q.EncryptionConstant,q.PID));pass++;found=true;hit=seed;ec=q.EncryptionConstant.ToString("X8");pid=q.PID.ToString("X8");hash=H(q);break;
    }
