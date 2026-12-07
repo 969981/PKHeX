@@ -27,7 +27,7 @@ internal static class NativeEvent64
   if(date is null)return true;
   if(Window(g,out var win)&&!win.Contains(date.Value)){status="DATE_WINDOW_CONFLICT";return false;}
   if(p is PB7 l){l.ReceivedDate=date.Value;}
-  if(p.EggLocation!=0){p.EggMetDate=date.Value;if(!p.IsEgg&&p.MetDate is {} m&&m<date)p.MetDate=date.Value;}
+  if(g.IsEgg){p.EggMetDate=date.Value;if(!p.IsEgg&&p.MetDate is {} m&&m<date)p.MetDate=date.Value;}
   else p.MetDate=date.Value;
   p.RefreshChecksum();return Valid(p)&&new LegalityAnalysis(p).EncounterOriginal is MysteryGift matched&&Key(matched,g);
  }
