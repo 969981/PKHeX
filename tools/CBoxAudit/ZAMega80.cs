@@ -26,7 +26,7 @@ internal static class ZAMega80 {
     dest=next++;added++;
    }else if(method=="native"){
     var pi=PersonalTable.ZA[enc.Species,enc.Form];var param=enc switch{EncounterSlot9a x=>x.GetParams(pi,old.IsShiny,old.IsShiny),EncounterStatic9a x=>x.GetParams(pi,old.IsShiny,old.IsShiny),EncounterGift9a x=>x.GetParams(pi),_=>throw new IOException("Unsupported native")};
-    var c=EncounterCriteria.Unrestricted with{Shiny=old.IsShiny?Shiny.Always:Shiny.Never,IV_HP=old.IV_HP,IV_ATK=old.IV_ATK,IV_DEF=old.IV_DEF,IV_SPA=old.IV_SPA,IV_SPD=old.IV_SPD,IV_SPE=old.IV_SPE};
+    var c=EncounterCriteria.Unrestricted with{Shiny=old.IsShiny?Shiny.Always:Shiny.Never,IV_HP=(sbyte)old.IV_HP,IV_ATK=(sbyte)old.IV_ATK,IV_DEF=(sbyte)old.IV_DEF,IV_SPA=(sbyte)old.IV_SPA,IV_SPD=(sbyte)old.IV_SPD,IV_SPE=(sbyte)old.IV_SPE};
     var stream=new Xoroshiro128Plus((((ulong)old.EncryptionConstant<<32)|old.PID)^0xABCD803179CD0F32UL);bool ok=false;
     for(int j=0;j<1200000;j++){
      ulong seed=stream.Next();int count=6-param.FlawlessIVs;int first=param.Correlation==LumioseCorrelation.SkipTrainer?2:3;
