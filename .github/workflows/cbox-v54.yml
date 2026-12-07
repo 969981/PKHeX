@@ -1,0 +1,25 @@
+name: CBOX V5.4 - skill record refinement
+on:
+  push:
+    branches: [ci/cbox-v02]
+    paths: ['.github/workflows/cbox-v54.yml', 'tools/CBoxAudit/SkillRecordRefine.cs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CBoxAudit/CBoxAudit.csproj -c Release -r linux-x64 --self-contained true -o publish
+      - run: ./publish/CBoxAudit max-size-constraint-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CBOX-V54-Linux-x64
+          path: publish/
+          retention-days: 7
