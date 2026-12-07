@@ -2,7 +2,7 @@ name: CBOX V5.8 - native training and form matrix
 on:
   push:
     branches: [ci/cbox-v02]
-    paths: ['.github/workflows/cbox-v58.yml', 'tools/CBoxAudit/NativeTrainingAudit.cs']
+    paths: ['.github/workflows/cbox-v58.yml', 'tools/CBoxAudit/NativeTrainingAudit.cs', 'tools/CBoxAudit/NativeTrainingRefine.cs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,6 @@ jobs:
       - run: ./publish/CBoxAudit max-size-constraint-test
       - uses: actions/upload-artifact@v4
         with:
-          name: CBOX-V58-Linux-x64
+          name: CBOX-V58b-Linux-x64
           path: publish/
           retention-days: 7
