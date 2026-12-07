@@ -32,6 +32,30 @@ internal static class V74Rng {
       else{Six(q);status=Valid(q,e)?"PASS":"TEMPLATE_CLONE_REJECTED";}
      }catch(Exception ex){status="GENERATOR_EXCEPTION";model+=":"+ex.GetType().Name;}
     }
+    }else if(e is EncounterSlot9a za&&old is PA9){
+    model="ZA_NATIVE_GF2_EXPLICIT_ORIGIN";
+    status="BOUNDED_NO_HIT";
+    var param=za.GetParams(PersonalTable.ZA[za.Species,za.Form],false,false);
+    var criteria=c with{Shiny=old.IsShiny?Shiny.Always:Shiny.Never,Gender=(Gender)old.Gender};
+    int cap=20000;int ivPass=0,seedPass=0,legalPass=0;string last="";
+    var rng=new Xoroshiro128Plus(((ulong)old.EncryptionConstant<<32)|old.PID);
+    for(int j=0;j<cap&&!protectedSlot;j++){
+      ulong seed=rng.Next();int start=3+(param.Correlation==LumioseCorrelation.PreApplyIVs?0:param.FlawlessIVs);
+      if(!LAReverse6V.TrySample(start,seed,out seed,6-param.FlawlessIVs))continue;
+      trials++;
+      var g=(PA9)old.Clone();
+      if(!LumioseRNG.GenerateData(g,param,criteria,seed)||g.IVTotal!=186)continue;
+      ivPass++;
+      if(g.Gender!=old.Gender||g.IsShiny!=old.IsShiny||g.AbilityNumber!=old.AbilityNumber||g.Nature!=old.Nature)continue;
+      if(old is IScaledSize3{Scale:255}&&g.Scale!=255)continue;
+      if(!LumioseRNG.Verify(g,param,seed))continue;seedPass++;
+      if(occupied.Contains((g.EncryptionConstant,g.PID)))continue;
+      var candidate=(PA9)old.Clone();Six(candidate);candidate.EncryptionConstant=g.EncryptionConstant;candidate.PID=g.PID;candidate.Scale=g.Scale;candidate.ResetPartyStats();candidate.RefreshChecksum();
+      var check=new LegalityAnalysis(candidate);if(!check.Valid){last=check.Report().Replace('\n',' ').Replace('\r',' ');continue;}legalPass++;
+      if(!Equals(e,check.EncounterOriginal)){last="SELECTED_OTHER_ORIGIN:"+check.EncounterOriginal.LongName;continue;}
+      q=candidate;status="PASS";wec=seed.ToString("X16");wpid=g.PID.ToString("X8");break;
+    }
+    Console.WriteLine($"ZA DIAG slot={i} species={old.Species} origin={za.Species} IV={ivPass} seed={seedPass} legal={legalPass} last={last}");
    }else if(e is EncounterEgg8 or EncounterEgg8b or EncounterEgg9 or EncounterFixed9){
     model=e is EncounterEgg8b?"BDSP_EGG_PARENT_INHERITANCE_MODEL":e is EncounterFixed9?"SV_FIXED_INDEPENDENT_IV_MODEL":"EGG_INHERITANCE_MODEL";
     if(protectedSlot||!RealCarrier.Own(old,save))status="PROTECTED_TRACKER_OR_SLOT";
@@ -51,7 +75,7 @@ internal static class V74Rng {
     }
    }
    if(status=="PASS"){
-    if(q.IVTotal!=186||!Valid(q,e)||q.PID!=old.PID||q.Species!=old.Species||q.Form!=old.Form||q.Gender!=old.Gender||q.Nature!=old.Nature||q.AbilityNumber!=old.AbilityNumber||q.ID32!=old.ID32||q.CurrentLevel!=old.CurrentLevel||q.MetLevel!=old.MetLevel)throw new IOException("Invariant");
+    if(q.IVTotal!=186||!Valid(q,e)||(e is not EncounterSlot9a&&q.PID!=old.PID)||q.Species!=old.Species||q.Form!=old.Form||q.Gender!=old.Gender||q.Nature!=old.Nature||q.AbilityNumber!=old.AbilityNumber||q.ID32!=old.ID32||q.CurrentLevel!=old.CurrentLevel||q.MetLevel!=old.MetLevel)throw new IOException("Invariant");
     copy.SetBoxSlotAtIndex(q,i,EntityImportSettings.FromFlags(EntityImportFlags.Checksum));var back=copy.GetBoxSlotAtIndex(i);if(!Stored(back).SequenceEqual(Stored(q))||!Valid(back,e))throw new IOException("Write");changes[i]=back;occupied.Add((q.EncryptionConstant,q.PID));
    }else q=old;
    counts[status]=counts.GetValueOrDefault(status)+1;log.WriteLine($"{i}\t{old.Species}\t{old.Form}\t{e.GetType().Name}\t{card}\t{raw}\t{old.IVTotal}\t{q.IVTotal}\t{status}\t{model}\t{wec}\t{wpid}\t{H(old)}\t{H(q)}\t{trials}");
