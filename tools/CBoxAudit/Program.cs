@@ -10,6 +10,7 @@ if(args.Length == 3 && args[0] == "native-size-seed-audit") return NativeSizeSee
 if(args.Length == 3 && args[0] == "training-refine") return TrainingSizeAudit.Run(args[1],args[2],true);
 if(args.Length == 3 && args[0] == "training-size-audit") return TrainingSizeAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "final-quality-refine") return FinalQualityRefine.Run(args[1],args[2]);
+if(args.Length == 3 && args[0] == "delivery-audit") return DeliveryAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "final-quality-audit") return FinalQualityAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "dex-flag-refine") return DexFlagRefine.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "za-fixed-iv-audit") return ZAFixedIVSourceAudit.Run(args[1],args[2]);
