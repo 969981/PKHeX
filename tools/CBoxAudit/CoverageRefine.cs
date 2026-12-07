@@ -75,7 +75,7 @@ internal static class CoverageRefine
   }
   return best;
  }
- static int[] Items(PKM p,SaveFile s){
+ internal static int[] Items(PKM p,SaveFile s){
   if(p.Species==1017&&p.Form!=0)return [Mask(p.Form)];
   if(s.Version==GameVersion.ZA){
    var m=new List<int>();if(p.Form==0||p.Species==670&&p.Form==5){for(byte f=1;f<32;f++){var id=ItemStorage9ZA.GetExpectedMegaStoneOrPrimalOrb(p.Species,f);if(id!=0&&!m.Contains(id))m.Add(id);}}
