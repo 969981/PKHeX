@@ -38,6 +38,11 @@ internal static class RaidSixAudit
    for(long j=0;j<(approved is null?limit:1);j++){
     count++;
     ulong seed=approved is null?Mix(salt+unchecked((ulong)j)*0x9E3779B97F4A7C15UL+old.EncryptionConstant):Convert.ToUInt64(approved[i][12],16);
+    // Constrain the native xoroshiro IV draws; preserve deterministic approved replay.
+    if(approved is null&&Environment.GetEnvironmentVariable("CBOX_RAID_GF2")=="1"&&f<6&&j%16!=15){
+     int first=3+f+(int)(j%8);
+     if(!LAReverse6V.TrySample(first,seed,out seed,6-f))continue;
+    }
     if(used.Contains(seed))continue;
     var r=new Xoroshiro128Plus(seed);_ = r.NextInt();var tid=(uint)r.NextInt();var raw=(uint)r.NextInt();
     bool shiny=Xor(tid,raw)<16;if(sh==Shiny.Never)shiny=false;
