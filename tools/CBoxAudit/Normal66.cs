@@ -63,9 +63,9 @@ internal static class Normal66
     }
    }
    if(best is not null){exact++;status="SAME_NATIVE_SOURCE";}
-   else if(enc is not MysteryGift && enc is not IFixedTrainer{IsFixedTrainer:true}){
-    try{best=CoverageRefine.Generate(save,old,old.Species,old.Form,Arg(old),Alpha(old),false,used,out int n,old.Gender);tries+=n;
-     if(best is not null&&!Match(best,old))best=null;
+   else if(old is not IHomeTrack{HasTracker:true}){
+    try{for(int j=0;j<(old.Species is 982 or 925?32:3)&&best is null;j++){best=CoverageRefine.Generate(save,old,old.Species,old.Form,Arg(old),Alpha(old),false,used,out int n,old.Gender);tries+=n;
+     if(best is not null&&!Match(best,old))best=null;}
     }catch(Exception){}
     if(best is not null){fallback++;status="ALTERNATE_NATIVE_SOURCE";}
    }
