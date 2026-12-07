@@ -36,6 +36,10 @@ internal static class V77Size{
     if(old is PA8&&e is EncounterStatic8a la&&la.HasFixedHeight){fix=la.HeightScalar.ToString();if(la.HeightScalar!=255&&before!=255)status="FIXED_TEMPLATE_SIZE";}
     GenerateParam9a? zp=old is PA9?e switch{EncounterSlot9a x=>x.GetParams(PersonalTable.ZA[e.Species,e.Form],old.IsShiny,old.IsShiny),EncounterStatic9a x=>x.GetParams(PersonalTable.ZA[e.Species,e.Form],old.IsShiny,old.IsShiny),EncounterGift9a x=>x.GetParams(PersonalTable.ZA[e.Species,e.Form]),_=>null}:null;
     if(zp is {} zfix&&zfix.SizeType==SizeType9.VALUE){fix=zfix.Scale.ToString();if(zfix.Scale!=255&&before!=255)status="FIXED_TEMPLATE_SIZE";}
+    if(e is WA9 wa&&wa.Scale<255&&before!=255){fix=wa.Scale.ToString();status="FIXED_TEMPLATE_SIZE";}
+    if(e is WC9 wc&&wc.Scale<255&&before!=255){fix=wc.Scale.ToString();status="FIXED_TEMPLATE_SIZE";}
+    if(e is EncounterDist9 dist&&dist.ScaleType==SizeType9.VALUE&&dist.Scale!=255&&before!=255){fix=dist.Scale.ToString();status="FIXED_TEMPLATE_SIZE";}
+    if(e is EncounterMight9 might&&might.ScaleType==SizeType9.VALUE&&might.Scale!=255&&before!=255){fix=might.Scale.ToString();status="FIXED_TEMPLATE_SIZE";}
     if(before is >0 and <255&&status!="FIXED_TEMPLATE_SIZE"){
      if(protect)status="PROTECTED_SOURCE";
      else if(old.IVTotal!=186)status="PRESERVE_NON6V";
@@ -73,19 +77,19 @@ internal static class V77Size{
      }else if(old is PK9 pk&&(e is EncounterTera9 or EncounterDist9)){
       var pi=PersonalTable.SV[e.Species,e.Form];var f=((IFlawlessIVCount)e).FlawlessIVCount;
       var t=e as EncounterTera9;var d=e as EncounterDist9;
-      var param=t is not null?new GenerateParam9(e.Species,pi.Gender,f,1,0,0,0,0,t.Ability,t.Shiny):new GenerateParam9(e.Species,pi.Gender,f,1,0,0,d!.ScaleType,d.Scale,d.Ability,d.Shiny,d.Nature);
+      var raidParam=t is not null?new GenerateParam9(e.Species,pi.Gender,f,1,0,0,0,0,t.Ability,t.Shiny):new GenerateParam9(e.Species,pi.Gender,f,1,0,0,d!.ScaleType,d.Scale,d.Ability,d.Shiny,d.Nature);
       model="SV_RAID32";status="BOUNDED_NO_HIT";
       if(d is not null&&d.ScaleType==SizeType9.VALUE&&d.Scale!=255){fix=d.Scale.ToString();status="FIXED_TEMPLATE_SIZE";}
       else if(d is not null&&d.GetType().GetProperty("IVs")?.GetValue(d) is IndividualValueSet ivs&&ivs.IsSpecified){status="UNIMPLEMENTED_FIXED_IV_MODEL";}
       else{
-       var selected=pool.Where(x=>x.F==f&&(param.Shiny!=Shiny.Random||(old.IsShiny?x.Xor<16:x.Xor>=16))).Select(x=>x.Seed).ToArray();
+       var selected=pool.Where(x=>x.F==f&&(raidParam.Shiny!=Shiny.Random||(old.IsShiny?x.Xor<16:x.Xor>=16))).Select(x=>x.Seed).ToArray();
        for(int j=0;j<selected.Length+budget;j++){
         uint seed=j<selected.Length?selected[j]:(uint)stream.Next();if(seed==uint.MaxValue)continue;attempts++;
         if(t is not null&&!t.CanBeEncountered(seed)||d is not null&&!d.CanBeEncountered(seed))continue;
-        var g=(PK9)old.Clone();if(!Encounter9RNG.GenerateData(g,param,c,seed)||g.IVTotal!=186)continue;six++;if(g.Scale!=255)continue;max++;
+        var g=(PK9)old.Clone();if(!Encounter9RNG.GenerateData(g,raidParam,c,seed)||g.IVTotal!=186)continue;six++;if(g.Scale!=255)continue;max++;
         if(!SameShiny(g,old)||g.Gender!=old.Gender||used.Contains((g.EncryptionConstant,g.PID)))continue;preserved++;
         var q=(PK9)old.Clone();q.EncryptionConstant=g.EncryptionConstant;q.PID=g.PID;q.Nature=g.Nature;q.HeightScalar=g.HeightScalar;q.WeightScalar=g.WeightScalar;q.Scale=255;q.TeraTypeOriginal=(MoveType)Tera9RNG.GetTeraType(seed,((IGemType)e).TeraType,e.Species,e.Form);if(q.TeraType!=pk.TeraType)q.TeraTypeOverride=pk.TeraType;Refresh(q);
-        if(!SameCore(q,old)||!Encounter9RNG.IsMatch(q,param,seed)||!Valid(q,e))continue;
+        if(!SameCore(q,old)||!Encounter9RNG.IsMatch(q,raidParam,seed)||!Valid(q,e))continue;
         p=q;status="PASS";seedText=seed.ToString("X8");break;
        }
       }
