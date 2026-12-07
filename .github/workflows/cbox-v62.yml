@@ -1,0 +1,25 @@
+name: CBOX V6.2 - SV six IV search
+on:
+  push:
+    branches: [ci/cbox-v62]
+    paths: ['.github/workflows/cbox-v62.yml','tools/CBoxAudit/SVSixRefine.cs','tools/CBoxAudit/BDSPInitializerAudit.cs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish tools/CBoxAudit/CBoxAudit.csproj -c Release -r linux-x64 --self-contained true -o publish
+      - run: ./publish/CBoxAudit max-size-constraint-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CBOX-V62-Linux-x64
+          path: publish/
+          retention-days: 3
