@@ -4,6 +4,7 @@ on:
     branches: [ci/cbox-v62]
     paths:
       - tools/CBoxAudit/Program.cs
+      - tools/CBoxAudit/Refine66.cs
       - .github/workflows/cbox-v72.yml
 jobs:
   audit:
