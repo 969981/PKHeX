@@ -16,6 +16,7 @@ if(args.Length == 3 && args[0] == "home-dual-mode") return FinalExtrasAudit.Home
 if(args.Length == 3 && args[0] == "friendship-ribbon-refine") return FriendshipRibbonRefine.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "achievement-refine") return AchievementRefine.Run(args[1],args[2]);
 if(args.Length == 4 && args[0] == "native-training-refine") return NativeTrainingRefine.Run(args[1],args[2],args[3]);
+if(args.Length == 3 && args[0] == "native-iv-constraint-audit") return NativeIVConstraintAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "native-training-audit") return NativeTrainingAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "final-extras-audit") return FinalExtrasAudit.Run(args[1],args[2]);
 if(args.Length == 3 && args[0] == "delivery-audit") return DeliveryAudit.Run(args[1],args[2]);
