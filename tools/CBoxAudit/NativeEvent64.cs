@@ -27,7 +27,7 @@ internal static class NativeEvent64
   if(date is null)return true;
   if(Window(g,out var win)&&!win.Contains(date.Value)){status="DATE_WINDOW_CONFLICT";return false;}
   if(p is PB7 l){l.ReceivedDate=date.Value;}
-  if(p.EggLocation!=0){p.EggMetDate=date.Value;if(p.MetDate is {} m&&m<date)p.MetDate=date.Value;}
+  if(p.EggLocation!=0){p.EggMetDate=date.Value;if(!p.IsEgg&&p.MetDate is {} m&&m<date)p.MetDate=date.Value;}
   else p.MetDate=date.Value;
   p.RefreshChecksum();return Valid(p)&&new LegalityAnalysis(p).EncounterOriginal is MysteryGift matched&&Key(matched,g);
  }
@@ -37,7 +37,7 @@ internal static class NativeEvent64
    try{
     var t=new SimpleTrainerInfo(save.Version){OT=save.OT,ID32=save.ID32,Gender=save.Gender,Language=lang};
     var p=g.ConvertToPKM(t);p.RefreshChecksum();
-    if(p.GetType()!=save.PKMType||p.IsEgg||p.Species!=g.Species||p.Form!=g.Form||used.Contains((p.EncryptionConstant,p.PID))||!Valid(p)||new LegalityAnalysis(p).EncounterOriginal is not MysteryGift m||!Key(g,m)||!Native(m,save.Version))continue;
+    if(p.GetType()!=save.PKMType||(p.IsEgg&&g is not WB8 {CardID:1701})||p.Species!=g.Species||p.Form!=g.Form||used.Contains((p.EncryptionConstant,p.PID))||!Valid(p)||new LegalityAnalysis(p).EncounterOriginal is not MysteryGift m||!Key(g,m)||!Native(m,save.Version))continue;
     if(!Adjust(p,g,dates,out status))continue;
     return p;
    }catch(Exception){}
