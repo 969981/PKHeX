@@ -1,4 +1,4 @@
-name: USUM dex fill V1.7 provenance and RNG audit builder
+name: USUM dex fill V1.8 Method H grass slot search
 on:
   push:
     branches: [ci/usum-dex-fill-v11]
@@ -72,6 +72,47 @@ jobs:
           uint Location(IEncounterable e)=>e is ILocation loc?loc.Location:0u;
           string Method(LegalityAnalysis a)=>(a.Info.PIDParsed?a.Info.PIDIV:MethodFinder.Analyze(a.Info.Entity)).Type.ToString();
           bool SameSource(IEncounterable a,IEncounterable b)=>a.GetType()==b.GetType()&&a.Species==b.Species&&a.Form==b.Form&&Location(a)==Location(b);
+          // Grass encounter call order and slot thresholds cross-checked against
+          // PokéFinder WildGenerator3 and EncounterSlot::hSlot. No Safari/lead shortcuts.
+          // Bounded forward search from real 16-bit FRLG initial seeds.
+          PK3? SearchGrassH(EncounterSlot3 slot,ITrainerInfo tr,PKM reference,string method){
+              if(slot.Type.ToString()!="Grass"||slot.IsSafari||slot.LevelMin!=slot.LevelMax||slot.Species==201)return null;
+              if(slot.Version is not (GameVersion.FR or GameVersion.LG))return null;
+              if(method is not ("Method_1" or "Method_2" or "Method_4"))return null;
+              int[] limits=[20,40,50,60,70,80,85,90,94,98,99,100];
+              uint seed=(uint)Random.Shared.Next(65536);
+              ushort Step(ref uint state){state=unchecked(state*0x41C64E6Du+0x6073u);return (ushort)(state>>16);}
+              int best=-1;uint bestPid=0;ushort bestA=0,bestB=0;ushort bestSid=0;
+              for(int i=0;i<100000;i++){
+                  Step(ref seed);uint rng=seed;
+                  Step(ref rng);
+                  int roll=Step(ref rng)%100;
+                  int index=Array.FindIndex(limits,x=>roll<x);
+                  if(index!=slot.SlotNumber)continue;
+                  Step(ref rng);
+                  if(Step(ref rng)%25!=(int)reference.Nature)continue;
+                  uint pid;
+                  do {uint low=Step(ref rng);pid=low|((uint)Step(ref rng)<<16);}while(pid%25!=(uint)reference.Nature);
+                  if(method=="Method_2")Step(ref rng);
+                  ushort a=Step(ref rng);
+                  if(method=="Method_4")Step(ref rng);
+                  ushort b=Step(ref rng);
+                  int iv=(a&31)+((a>>5)&31)+((a>>10)&31)+(b&31)+((b>>5)&31)+((b>>10)&31);
+                  if(iv<=best)continue;
+                  ushort sid=reference.IsShiny?(ushort)(tr.TID16^(pid>>16)^(pid&65535)):tr.SID16;
+                  if(!reference.IsShiny && (tr.TID16^sid^(pid>>16)^(pid&65535))<8)continue;
+                  best=iv;bestPid=pid;bestA=a;bestB=b;bestSid=sid;
+              }
+              if(best<0)return null;
+              var pk=slot.ConvertToPKM(tr,EncounterCriteria.Unrestricted);
+              pk.PID=bestPid;pk.SID16=bestSid;
+              pk.IV_HP=bestA&31;pk.IV_ATK=(bestA>>5)&31;pk.IV_DEF=(bestA>>10)&31;
+              pk.IV_SPE=bestB&31;pk.IV_SPA=(bestB>>5)&31;pk.IV_SPD=(bestB>>10)&31;
+              pk.RefreshAbility((int)(bestPid&1));pk.Ball=reference.Ball;pk.RefreshChecksum();
+              var aCheck=new LegalityAnalysis(pk);
+              if(!DeepValid(pk)||Method(aCheck)!=method||!SameSource(aCheck.EncounterOriginal,slot))return null;
+              return pk;
+          }
           EncounterEvent.RefreshMGDB();
           using var scope=APILegality.EnterSettingsScope();
           APILegality.UseTrainerData=false;
@@ -193,7 +234,7 @@ jobs:
                   int exact=SameSource(encounter,referenceEncounter)?1:0;
                   int similar=(Location(encounter)==Location(referenceEncounter)?2:0)+(encounter.GetType().Name==referenceType?1:0);
                   int method=Method(analysis)==referenceMethod?1:0;
-                  return (DeepValid(q)?10000000000000L:0L)+(encounter.IsEgg?0L:1000000000000L)+exact*100000000000L+kind*10000000000L+method*1000000000L+similar*100000000L+direct*10000000L+IV(q)*10000L+(100-q.CurrentLevel)*10L+(q.IsShiny&&Xor(q)==0?1:0);
+                  return (DeepValid(q)?10000000000000L:0L)+(encounter.IsEgg?0L:1000000000000L)+exact*100000000000L+method*20000000000L+kind*1000000000L+similar*100000000L+direct*10000000L+IV(q)*10000L+(100-q.CurrentLevel)*10L+(q.IsShiny&&Xor(q)==0?1:0);
               }
               void Consider(PKM? raw){
                   if(raw==null){Reject("null");return;}
@@ -242,7 +283,7 @@ jobs:
                           if(reference.IsShiny && enc.Shiny==Shiny.Never){Reject("shiny-locked");continue;}
                           try{
                               var criteria=EncounterCriteria.Unrestricted with{Nature=reference.Nature,Shiny=reference.IsShiny?(enc.Generation==5?Shiny.AlwaysSquare:Shiny.Always):Shiny.Never};
-                              var origin=cv.ConvertToPKM(tr,criteria);
+                              var origin=(enc is EncounterSlot3 grass && SameSource(enc,referenceEncounter)?SearchGrassH(grass,tr,reference,referenceMethod):null) ?? cv.ConvertToPKM(tr,criteria);
                               origin.Ball=reference.Ball;
                               origin.RefreshChecksum();
                               if(!DeepValid(origin)){Reject("source-legality-or-rng");continue;}
@@ -300,7 +341,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: USUM-dex-fill-v17-portable
+          name: USUM-dex-fill-v18-portable
           path: |
             cli-linux/
             cli-win/
