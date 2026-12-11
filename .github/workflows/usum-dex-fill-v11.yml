@@ -1,0 +1,173 @@
+name: USUM dex fill V1.1 portable builder
+on:
+  push:
+    branches: [ci/usum-dex-fill-v11]
+    paths: ['.github/workflows/usum-dex-fill-v11.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 969981/PKHeX-Plugins_CHS
+          ref: e2cbf30d025419b384d6453aa294944553b34346
+          path: plugin
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.103'
+      - name: Add bounded targeted legalization helper
+        shell: pwsh
+        run: |
+          $p = 'plugin/PKHeX.Core.AutoMod/Enhancements/ModLogic.cs'
+          $s = Get-Content $p -Raw
+          $anchor = '    public static bool GetRandomEncounter(this ITrainerInfo tr, ushort species, byte form, bool shiny, bool alpha, out PKM? pk)'
+          if (-not $s.Contains($anchor)) { throw 'Pinned ModLogic API changed' }
+          $helper = @'
+              public static PKM? GenerateDexFillCandidate(ITrainerInfo target, ITrainerInfo origin, ushort species, byte form, bool shiny, Nature? nature)
+              {
+                  var blank = GetLivingDexBlank(target);
+                  blank.Species = species;
+                  blank.Form = form;
+                  blank.Gender = blank.GetSaneGender();
+                  var text = GetShowdownFirstLine(blank);
+                  if (nature is not null) text += Environment.NewLine + nature.Value + " Nature";
+                  text += Environment.NewLine + "IVs: 31 HP / 31 Atk / 31 Def / 31 SpA / 31 SpD / 31 Spe";
+                  var cfg = new LivingDexConfig
+                  {
+                      IncludeForms = true, SetShiny = shiny, UseLivingDexMinimumLevel = true,
+                  };
+                  var build = LivingDexCustomShowdownBuild.Parse(text).FirstOrDefault();
+                  return AddPKM(target, target, species, form, cfg, build, origin);
+              }
+          '@
+          $s = $s.Replace($anchor, $helper + [Environment]::NewLine + $anchor)
+          Set-Content $p $s -Encoding utf8
+      - name: Write offline fill CLI
+        shell: bash
+        run: |
+          cat > plugin/CindyDex.Cli/Program.cs <<'CS'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Collections.Generic;
+          using System.Text.Json;
+          using PKHeX.Core;
+          using PKHeX.Core.AutoMod;
+
+          int IV(PKM p) => p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
+          uint Xor(PKM p) => (uint)(p.TID16 ^ p.SID16 ^ (p.PID >> 16) ^ (p.PID & 0xFFFF));
+          bool Valid(PKM p) => p.Format==7 && !p.IsEgg && p.ChecksumValid && new LegalityAnalysis(p).Valid;
+          EncounterEvent.RefreshMGDB();
+          using var scope=APILegality.EnterSettingsScope();
+          APILegality.UseTrainerData=false;
+          APILegality.GameVersionPriority=GameVersionPriorityType.PriorityOrder;
+          APILegality.MatchRequestedBuild=true;
+          APILegality.RequestedNatureMatchPolicy=RequestedNatureMatchPolicy.NativeOnly;
+          APILegality.ConstrainedIVStrategy=CorrelationConstrainedIVStrategy.PreferHighestLegalIVs;
+          Legalizer.EnableEasterEggs=false;
+          if(args.Length==1 && args[0]=="--smoke"){
+              var test=BlankSaveFile.Get(GameVersion.US,"Test",LanguageID.Japanese);
+              test.TID16=12345; test.SID16=23456;
+              APILegality.PriorityOrder=[GameVersion.US,GameVersion.UM];
+              RecentTrainerCache.SetRecentTrainer(test);
+              var p=ModLogic.GenerateDexFillCandidate(test,test,25,0,true,Nature.Timid);
+              if(p==null) throw new Exception("Synthetic candidate unavailable");
+              p.RefreshChecksum();
+              if(!Valid(p)||p.Species!=25||p.Nature!=Nature.Timid||!p.IsShiny||p.TID16!=12345)throw new Exception("Synthetic validation failed");
+              Console.WriteLine($"SMOKE_OK species={p.Species} IV={IV(p)} level={p.CurrentLevel} xor={Xor(p)}");
+              return;
+          }
+          if(args.Length<2) throw new ArgumentException("Usage: CindyDex.Cli ORIGINAL_MAIN OUTPUT_DIR [ATTEMPTS_PER_TARGET]");
+          var input=Path.GetFullPath(args[0]); var output=Path.GetFullPath(args[1]);
+          Directory.CreateDirectory(output);
+          var sav=SaveUtil.GetSaveFile(input)??throw new Exception("Unrecognized save");
+          if(sav is not SAV7USUM || !sav.ChecksumsValid || sav.SlotCount!=960)throw new Exception("Expected valid USUM save");
+          var original=sav.BoxData.Where(p=>p.Species>0).Select(p=>p.Clone()).ToArray();
+          var slots=new PKM?[960];
+          var occupied=new HashSet<PKM>();
+          foreach(var p in original.OrderBy(p=>p.Form==0?0:1)){
+              int index=p.Species-1;
+              if(index>=0 && index<807 && slots[index]==null){slots[index]=p; occupied.Add(p);}
+          }
+          var remaining=original.Where(p=>!occupied.Contains(p)).ToList();
+          for(int i=0;i<remaining.Count && i<153;i++)slots[807+i]=remaining[i];
+          var pids=original.Select(p=>p.PID).ToHashSet();
+          var ecs=original.Select(p=>p.EncryptionConstant).ToHashSet();
+          var report=new List<object>();
+          var generated=new List<(int Index,PKM Entity)>();
+          var tree=EvolutionTree.GetEvolutionTree(EntityContext.Gen7);
+          int attempts=args.Length>2?Math.Clamp(int.Parse(args[2]),1,64):8;
+          for(ushort species=1;species<=807;species++){
+              int idx=species-1;
+              if(slots[idx]!=null)continue;
+              var family=tree.GetEvolutionsAndPreEvolutions(species,0).Select(x=>x.Species).ToHashSet();
+              var pre=tree.Reverse.GetPreEvolutions(species,0).Select(x=>x.Species).ToHashSet();
+              var reference=original.Where(p=>family.Contains(p.Species))
+                  .OrderBy(p=>pre.Contains(p.Species)?0:1)
+                  .ThenBy(p=>p.Form==0?0:1).ThenBy(p=>Math.Abs(p.Species-species)).FirstOrDefault();
+              if(reference==null){report.Add(new{species,status="NO_REFERENCE_REVIEW"});continue;}
+              PKM? best=null;
+              string error="";
+              for(int n=0;n<attempts;n++){
+                  try{
+                      var tr=BlankSaveFile.Get(reference.Version,reference.OriginalTrainerName,(LanguageID)reference.Language);
+                      tr.TID16=reference.TID16; tr.SID16=n==0?reference.SID16:(ushort)Random.Shared.Next(65536);
+                      APILegality.PriorityOrder=[reference.Version];
+                      RecentTrainerCache.SetRecentTrainer(tr);
+                      var p=ModLogic.GenerateDexFillCandidate(sav,tr,species,0,reference.IsShiny,reference.Nature);
+                      if(p==null)continue;
+                      if(p.Format!=7)p=EntityConverter.ConvertToType(p,sav.PKMType,out _);
+                      if(p==null || p.Species!=species || p.Form!=0 || p.Version!=reference.Version || p.TID16!=reference.TID16 || p.OriginalTrainerName!=reference.OriginalTrainerName || p.Language!=reference.Language || p.Nature!=reference.Nature || p.IsShiny!=reference.IsShiny)continue;
+                      if(pids.Contains(p.PID)||ecs.Contains(p.EncryptionConstant))continue;
+                      var candidate=p.Clone();
+                      candidate.Ball=reference.Ball;
+                      candidate.MetDate=reference.MetDate;
+                      candidate.RefreshChecksum();
+                      if(!Valid(candidate))continue;
+                      p=candidate;
+                      long Score(PKM q)=>((long)(new LegalityAnalysis(q).EncounterOriginal.Species==species?1:0)*10000000L)+IV(q)*10000L+(100-q.CurrentLevel)*10L+(Xor(q)==0?1:0);
+                      if(best==null||Score(p)>Score(best))best=p;
+                  }catch(Exception ex){error=ex.GetType().Name+": "+ex.Message;}
+              }
+              if(best==null){report.Add(new{species,reference=reference.Species,status="NO_STRICT_CANDIDATE",error});continue;}
+              slots[idx]=best; generated.Add((idx,best)); pids.Add(best.PID); ecs.Add(best.EncryptionConstant);
+              report.Add(new{species,reference=reference.Species,status="GENERATED",iv=IV(best),level=best.CurrentLevel,shinyXor=Xor(best),pid=best.PID,ec=best.EncryptionConstant});
+              Console.WriteLine($"GENERATED {species} from {reference.Species} IV={IV(best)} LV={best.CurrentLevel}");
+          }
+          var blankSlot=new PK7();
+          for(int i=0;i<960;i++)sav.SetBoxSlotAtIndex(slots[i]??blankSlot,i,EntityImportSettings.None);
+          var data=sav.Write();
+          var check=SaveUtil.GetSaveFile(data)??throw new Exception("Readback failed");
+          if(!check.ChecksumsValid)throw new Exception("Save checksum failed");
+          foreach(var (i,p) in generated){
+              var q=check.BoxData[i];
+              if(!Valid(q)||q.Species!=p.Species||q.PID!=p.PID||q.EncryptionConstant!=p.EncryptionConstant||q.ID32!=p.ID32)throw new Exception("Generated slot readback mismatch "+i);
+          }
+          var originalIDs=original.Select(p=>(p.Species,p.Form,p.PID,p.EncryptionConstant,p.ID32)).OrderBy(x=>x).ToArray();
+          var kept=check.BoxData.Where(p=>p.Species>0).Select(p=>(p.Species,p.Form,p.PID,p.EncryptionConstant,p.ID32)).ToList();
+          foreach(var key in originalIDs)if(!kept.Remove(key))throw new Exception("Original entity missing from output");
+          File.WriteAllBytes(Path.Combine(output,"main.partial"),data.ToArray());
+          File.WriteAllText(Path.Combine(output,"report.json"),JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));
+          Console.WriteLine($"Generated={generated.Count} Missing={slots.Take(807).Count(p=>p==null)}. Partial output; not a full-form acceptance.");
+          CS
+      - name: Build portable CLI
+        run: dotnet publish plugin/CindyDex.Cli -c Release -r linux-x64 --self-contained true -o cli-linux
+      - name: Synthetic validation (no customer data)
+        run: ./cli-linux/CindyDex.Cli --smoke
+      - name: Build Windows CLI
+        if: always()
+        run: dotnet publish plugin/CindyDex.Cli -c Release -r win-x64 --self-contained true -o cli-win
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: USUM-dex-fill-v11-portable
+          path: |
+            cli-linux/
+            cli-win/
+          if-no-files-found: error
+          retention-days: 7
