@@ -70,7 +70,7 @@ jobs:
               return true;
           }
           uint Location(IEncounterable e)=>e is ILocation loc?loc.Location:0u;
-          string Method(LegalityAnalysis a)=>(a.Info.PIDParsed?a.Info.PIDIV:MethodFinder.Analyze(a.Entity)).Type.ToString();
+          string Method(LegalityAnalysis a)=>(a.Info.PIDParsed?a.Info.PIDIV:MethodFinder.Analyze(a.Info.Entity)).Type.ToString();
           bool SameSource(IEncounterable a,IEncounterable b)=>a.GetType()==b.GetType()&&a.Species==b.Species&&a.Form==b.Form&&Location(a)==Location(b);
           EncounterEvent.RefreshMGDB();
           using var scope=APILegality.EnterSettingsScope();
@@ -102,13 +102,13 @@ jobs:
               var rows=new List<object>();
                   for(int i=0;i<currentSave.SlotCount;i++){
                   var p=currentSave.BoxData[i];if(p.Species==0)continue;
-                  bool original=keys.Contains((p.Species,p.Form,p.PID,p.EncryptionConstant,p.ID32));
+                  bool isOriginal=keys.Contains((p.Species,p.Form,p.PID,p.EncryptionConstant,p.ID32));
                   var a=new LegalityAnalysis(p);var e=a.EncounterOriginal;
                   var pre=evoTree.Reverse.GetPreEvolutions(p.Species,p.Form).Select(x=>x.Species).ToHashSet();
                   var family=evoTree.GetEvolutionsAndPreEvolutions(p.Species,p.Form).Select(x=>x.Species).ToHashSet();
                   var r=originals.Where(q=>family.Contains(q.Species)).OrderBy(q=>pre.Contains(q.Species)?0:1).ThenBy(q=>q.Form==0?0:1).ThenBy(q=>Math.Abs(q.Species-p.Species)).FirstOrDefault();
                   var ra=r==null?null:new LegalityAnalysis(r);
-                  rows.Add(new{slot=i+1,species=p.Species,form=p.Form,original,legal=a.Valid,deep=DeepValid(p),frameApplicable=e is IEncounterSlot34,frameMatches=a.Info.FrameMatches,pidivMatches=a.Info.PIDIVMatches,lead=a.Info.PIDIV.Lead.ToString(),method=Method(a),seed=a.Info.PIDIV.OriginSeed,encounter=e.GetType().Name,encounterSpecies=e.Species,encounterForm=e.Form,encounterLocation=Location(e),egg=e.IsEgg,version=p.Version.ToString(),level=p.CurrentLevel,iv=IV(p),xor=Xor(p),reference=r?.Species,referenceMethod=ra==null?null:Method(ra),referenceEncounter=ra?.EncounterOriginal.GetType().Name,referenceEncounterSpecies=ra?.EncounterOriginal.Species,referenceLocation=ra==null?0:Location(ra.EncounterOriginal),sameSource=ra!=null&&p.Version==r!.Version&&SameSource(e,ra.EncounterOriginal),report=a.Report()});
+                  rows.Add(new{slot=i+1,species=p.Species,form=p.Form,original=isOriginal,legal=a.Valid,deep=DeepValid(p),frameApplicable=e is IEncounterSlot34,frameMatches=a.Info.FrameMatches,pidivMatches=a.Info.PIDIVMatches,lead=a.Info.PIDIV.Lead.ToString(),method=Method(a),seed=a.Info.PIDIV.OriginSeed,encounter=e.GetType().Name,encounterSpecies=e.Species,encounterForm=e.Form,encounterLocation=Location(e),egg=e.IsEgg,version=p.Version.ToString(),level=p.CurrentLevel,iv=IV(p),xor=Xor(p),reference=r?.Species,referenceMethod=ra==null?null:Method(ra),referenceEncounter=ra?.EncounterOriginal.GetType().Name,referenceEncounterSpecies=ra?.EncounterOriginal.Species,referenceLocation=ra==null?0:Location(ra.EncounterOriginal),sameSource=ra!=null&&p.Version==r!.Version&&SameSource(e,ra.EncounterOriginal),report=a.Report()});
               }
               File.WriteAllText(args[3],JsonSerializer.Serialize(rows,new JsonSerializerOptions{WriteIndented=true}));
               Console.WriteLine($"AUDITED {rows.Count}");return;
