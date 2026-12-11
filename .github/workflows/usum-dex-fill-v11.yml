@@ -1,4 +1,4 @@
-name: USUM dex fill V1.6 Gen5 shiny search builder
+name: USUM dex fill V1.7 provenance and RNG audit builder
 on:
   push:
     branches: [ci/usum-dex-fill-v11]
@@ -63,6 +63,15 @@ jobs:
           int IV(PKM p) => p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
           uint Xor(PKM p) => (uint)(p.TID16 ^ p.SID16 ^ (p.PID >> 16) ^ (p.PID & 0xFFFF));
           bool Valid(PKM p) => p.Format==7 && !p.IsEgg && p.ChecksumValid && new LegalityAnalysis(p).Valid;
+          bool DeepValid(PKM p){
+              var a=new LegalityAnalysis(p);
+              if(!a.Valid || !a.Info.PIDIVMatches)return false;
+              if(a.EncounterOriginal is IEncounterSlot34 && (!a.Info.FrameMatches || a.Info.PIDIV.Lead==LeadRequired.Invalid))return false;
+              return true;
+          }
+          uint Location(IEncounterable e)=>e is ILocation loc?loc.Location:0u;
+          string Method(LegalityAnalysis a)=>(a.Info.PIDParsed?a.Info.PIDIV:MethodFinder.Analyze(a.Entity)).Type.ToString();
+          bool SameSource(IEncounterable a,IEncounterable b)=>a.GetType()==b.GetType()&&a.Species==b.Species&&a.Form==b.Form&&Location(a)==Location(b);
           EncounterEvent.RefreshMGDB();
           using var scope=APILegality.EnterSettingsScope();
           APILegality.UseTrainerData=false;
@@ -82,6 +91,27 @@ jobs:
               if(!Valid(p)||p.Species!=25||p.Nature!=Nature.Timid||!p.IsShiny||p.TID16!=12345)throw new Exception("Synthetic validation failed");
               Console.WriteLine($"SMOKE_OK species={p.Species} IV={IV(p)} level={p.CurrentLevel} xor={Xor(p)}");
               return;
+          }
+          if(args.Length==4 && args[0]=="--audit"){
+              var originalSave=SaveUtil.GetSaveFile(args[1])??throw new Exception("Invalid source");
+              var currentSave=SaveUtil.GetSaveFile(args[2])??throw new Exception("Invalid current");
+              if(!originalSave.ChecksumsValid||!currentSave.ChecksumsValid)throw new Exception("Invalid checksum");
+              var originals=originalSave.BoxData.Where(p=>p.Species>0).ToArray();
+              var keys=originals.Select(p=>(p.Species,p.Form,p.PID,p.EncryptionConstant,p.ID32)).ToHashSet();
+              var evoTree=EvolutionTree.GetEvolutionTree(EntityContext.Gen7);
+              var rows=new List<object>();
+                  for(int i=0;i<currentSave.SlotCount;i++){
+                  var p=currentSave.BoxData[i];if(p.Species==0)continue;
+                  bool original=keys.Contains((p.Species,p.Form,p.PID,p.EncryptionConstant,p.ID32));
+                  var a=new LegalityAnalysis(p);var e=a.EncounterOriginal;
+                  var pre=evoTree.Reverse.GetPreEvolutions(p.Species,p.Form).Select(x=>x.Species).ToHashSet();
+                  var family=evoTree.GetEvolutionsAndPreEvolutions(p.Species,p.Form).Select(x=>x.Species).ToHashSet();
+                  var r=originals.Where(q=>family.Contains(q.Species)).OrderBy(q=>pre.Contains(q.Species)?0:1).ThenBy(q=>q.Form==0?0:1).ThenBy(q=>Math.Abs(q.Species-p.Species)).FirstOrDefault();
+                  var ra=r==null?null:new LegalityAnalysis(r);
+                  rows.Add(new{slot=i+1,species=p.Species,form=p.Form,original,legal=a.Valid,deep=DeepValid(p),frameApplicable=e is IEncounterSlot34,frameMatches=a.Info.FrameMatches,pidivMatches=a.Info.PIDIVMatches,lead=a.Info.PIDIV.Lead.ToString(),method=Method(a),seed=a.Info.PIDIV.OriginSeed,encounter=e.GetType().Name,encounterSpecies=e.Species,encounterForm=e.Form,encounterLocation=Location(e),egg=e.IsEgg,version=p.Version.ToString(),level=p.CurrentLevel,iv=IV(p),xor=Xor(p),reference=r?.Species,referenceMethod=ra==null?null:Method(ra),referenceEncounter=ra?.EncounterOriginal.GetType().Name,referenceEncounterSpecies=ra?.EncounterOriginal.Species,referenceLocation=ra==null?0:Location(ra.EncounterOriginal),sameSource=ra!=null&&p.Version==r!.Version&&SameSource(e,ra.EncounterOriginal),report=a.Report()});
+              }
+              File.WriteAllText(args[3],JsonSerializer.Serialize(rows,new JsonSerializerOptions{WriteIndented=true}));
+              Console.WriteLine($"AUDITED {rows.Count}");return;
           }
           if(args.Length<2) throw new ArgumentException("Usage: CindyDex.Cli ORIGINAL_MAIN OUTPUT_DIR [ATTEMPTS_PER_TARGET]");
           var input=Path.GetFullPath(args[0]); var output=Path.GetFullPath(args[1]);
@@ -132,13 +162,15 @@ jobs:
               File.Move(checkpoint+".tmp",checkpoint,true);
           }
           int attempts=args.Length>2?Math.Clamp(int.Parse(args[2]),1,64):8;
+          bool repair=args.Length>5 && args[5]=="repair";
           int first=args.Length>3?Math.Clamp(int.Parse(args[3]),1,807):1;
           int last=args.Length>4?Math.Clamp(int.Parse(args[4]),first,807):807;
           bool SameVisibleID(PKM p,PKM r)=>r.Generation>=7?p.ID32%1000000==r.ID32%1000000:p.TID16==r.TID16;
           int Kind(string name)=>name.Contains("Egg",StringComparison.OrdinalIgnoreCase)?0:name.Contains("Slot",StringComparison.OrdinalIgnoreCase)||name.Contains("Wild",StringComparison.OrdinalIgnoreCase)?3:1;
           for(ushort species=(ushort)first;species<=last;species++){
               int idx=species-1;
-              if(slots[idx]!=null)continue;
+              var existing=slots[idx];
+              if(existing!=null && (!repair||original.Any(p=>p.Species==species)))continue;
               var family=tree.GetEvolutionsAndPreEvolutions(species,0).Select(x=>x.Species).ToHashSet();
               var pre=tree.Reverse.GetPreEvolutions(species,0).Select(x=>x.Species).ToHashSet();
               var reference=original.Where(p=>family.Contains(p.Species))
@@ -148,13 +180,20 @@ jobs:
               string error="";
               var diagnostics=new Dictionary<string,int>();
               void Reject(string why){diagnostics[why]=diagnostics.GetValueOrDefault(why)+1;}
-              string referenceType=new LegalityAnalysis(reference).EncounterOriginal.GetType().Name;
+              var referenceLA=new LegalityAnalysis(reference);
+              var referenceEncounter=referenceLA.EncounterOriginal;
+              string referenceType=referenceEncounter.GetType().Name;
+              string referenceMethod=Method(referenceLA);
+              bool noEgg=!referenceEncounter.IsEgg || species is 2 or 3 or 5 or 6 or 8 or 9;
               long Score(PKM q){
-                  var encounter=new LegalityAnalysis(q).EncounterOriginal;
-                  int kind=Kind(encounter.GetType().Name);
+                  var analysis=new LegalityAnalysis(q);
+                  var encounter=analysis.EncounterOriginal;
+                  int kind=encounter.IsEgg?0:Kind(encounter.GetType().Name);
                   int direct=encounter.Species==species?1:0;
-                  int similar=(q.MetLocation==reference.MetLocation?2:0)+(encounter.GetType().Name==referenceType?1:0);
-                  return kind*10000000000L+direct*1000000000L+similar*100000000L+IV(q)*10000L+(100-q.CurrentLevel)*10L+(q.IsShiny&&Xor(q)==0?1:0);
+                  int exact=SameSource(encounter,referenceEncounter)?1:0;
+                  int similar=(Location(encounter)==Location(referenceEncounter)?2:0)+(encounter.GetType().Name==referenceType?1:0);
+                  int method=Method(analysis)==referenceMethod?1:0;
+                  return (DeepValid(q)?10000000000000L:0L)+(encounter.IsEgg?0L:1000000000000L)+exact*100000000000L+kind*10000000000L+method*1000000000L+similar*100000000L+direct*10000000L+IV(q)*10000L+(100-q.CurrentLevel)*10L+(q.IsShiny&&Xor(q)==0?1:0);
               }
               void Consider(PKM? raw){
                   if(raw==null){Reject("null");return;}
@@ -172,6 +211,9 @@ jobs:
                   if(q is IHandlerUpdate handler)handler.UpdateHandler(sav);
                   q.RefreshChecksum();
                   if(!Valid(q)){Reject("legality");if(string.IsNullOrEmpty(error))error=new LegalityAnalysis(q).Report();return;}
+                  var qa=new LegalityAnalysis(q);
+                  if(noEgg&&qa.EncounterOriginal.IsEgg){Reject("egg-origin");return;}
+                  if(!DeepValid(q)){Reject("deep-rng");return;}
                   if(best==null||Score(q)>Score(best))best=q;
               }
               try{
@@ -179,7 +221,9 @@ jobs:
                   blank.Version=reference.Version; blank.Gender=blank.GetSaneGender();
                   var encounters=EncounterMovesetGenerator.GenerateEncounters(blank,ReadOnlyMemory<ushort>.Empty,reference.Version)
                     .Where(e=>e is IEncounterConvertible)
-                    .OrderByDescending(e=>Kind(e.GetType().Name))
+                    .Where(e=>!noEgg||!e.IsEgg)
+                    .OrderByDescending(e=>SameSource(e,referenceEncounter))
+                    .ThenByDescending(e=>e.IsEgg?0:Kind(e.GetType().Name))
                     .ThenByDescending(e=>e.Species==species)
                     .ThenByDescending(e=>e.GetType().Name==referenceType).Take(64).ToArray();
                   for(int n=0;n<attempts;n++){
@@ -201,7 +245,7 @@ jobs:
                               var origin=cv.ConvertToPKM(tr,criteria);
                               origin.Ball=reference.Ball;
                               origin.RefreshChecksum();
-                              if(!new LegalityAnalysis(origin).Valid){Reject("source-legality");continue;}
+                              if(!DeepValid(origin)){Reject("source-legality-or-rng");continue;}
                               var p=origin.Format==7?origin:EntityConverter.ConvertToType(origin,sav.PKMType,out _);
                               if(p==null)continue;
                               if(p.Species==species){Consider(p);continue;}
@@ -236,6 +280,7 @@ jobs:
                   }catch(Exception ex){error=ex.GetType().Name+": "+ex.Message;}
               }
               if(best==null){Record(new{species,reference=reference.Species,status="NO_STRICT_CANDIDATE",error,diagnostics});continue;}
+              if(existing!=null && Score(best)<=Score(existing)){Record(new{species,status="KEEP_BETTER_EXISTING"});continue;}
               slots[idx]=best;pids.Add(best.PID);ecs.Add(best.EncryptionConstant);
               SaveCheckpoint();
               var match=new LegalityAnalysis(best).EncounterOriginal;
@@ -255,7 +300,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: USUM-dex-fill-v16-portable
+          name: USUM-dex-fill-v17-portable
           path: |
             cli-linux/
             cli-win/
