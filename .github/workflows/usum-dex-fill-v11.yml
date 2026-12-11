@@ -1,4 +1,4 @@
-name: USUM dex fill V1.5 transfer diagnostics builder
+name: USUM dex fill V1.6 Gen5 shiny search builder
 on:
   push:
     branches: [ci/usum-dex-fill-v11]
@@ -195,9 +195,13 @@ jobs:
                       RecentTrainerCache.SetRecentTrainer(tr);
                       foreach(var enc in encounters){
                           if(enc is not IEncounterConvertible cv)continue;
+                          if(reference.IsShiny && enc.Shiny==Shiny.Never){Reject("shiny-locked");continue;}
                           try{
-                              var criteria=EncounterCriteria.Unrestricted with{Nature=reference.Nature,Shiny=reference.IsShiny?Shiny.Always:Shiny.Never};
+                              var criteria=EncounterCriteria.Unrestricted with{Nature=reference.Nature,Shiny=reference.IsShiny?(enc.Generation==5?Shiny.AlwaysSquare:Shiny.Always):Shiny.Never};
                               var origin=cv.ConvertToPKM(tr,criteria);
+                              origin.Ball=reference.Ball;
+                              origin.RefreshChecksum();
+                              if(!new LegalityAnalysis(origin).Valid){Reject("source-legality");continue;}
                               var p=origin.Format==7?origin:EntityConverter.ConvertToType(origin,sav.PKMType,out _);
                               if(p==null)continue;
                               if(p.Species==species){Consider(p);continue;}
@@ -251,7 +255,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: USUM-dex-fill-v15-portable
+          name: USUM-dex-fill-v16-portable
           path: |
             cli-linux/
             cli-win/
