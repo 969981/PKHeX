@@ -1,4 +1,4 @@
-name: USUM dex fill V1.3 encounter-first builder
+name: USUM dex fill V1.5 transfer diagnostics builder
 on:
   push:
     branches: [ci/usum-dex-fill-v11]
@@ -146,6 +146,8 @@ jobs:
               if(reference==null){Record(new{species,status="NO_REFERENCE_REVIEW"});continue;}
               PKM? best=null;
               string error="";
+              var diagnostics=new Dictionary<string,int>();
+              void Reject(string why){diagnostics[why]=diagnostics.GetValueOrDefault(why)+1;}
               string referenceType=new LegalityAnalysis(reference).EncounterOriginal.GetType().Name;
               long Score(PKM q){
                   var encounter=new LegalityAnalysis(q).EncounterOriginal;
@@ -155,18 +157,26 @@ jobs:
                   return kind*10000000000L+direct*1000000000L+similar*100000000L+IV(q)*10000L+(100-q.CurrentLevel)*10L+(q.IsShiny&&Xor(q)==0?1:0);
               }
               void Consider(PKM? raw){
-                  if(raw==null)return;
+                  if(raw==null){Reject("null");return;}
                   var p=raw.Format==7?raw:EntityConverter.ConvertToType(raw,sav.PKMType,out _);
-                  if(p==null||p.Species!=species||p.Form!=0||p.Version!=reference.Version||!SameVisibleID(p,reference)||p.OriginalTrainerName!=reference.OriginalTrainerName||p.Language!=reference.Language||p.Nature!=reference.Nature||p.IsShiny!=reference.IsShiny)return;
-                  if(pids.Contains(p.PID)||ecs.Contains(p.EncryptionConstant))return;
+                  if(p==null){Reject("conversion");return;}
+                  if(p.Species!=species||p.Form!=0){Reject("species-form");return;}
+                  if(p.Version!=reference.Version){Reject("version");return;}
+                  if(!SameVisibleID(p,reference)){Reject("TID");return;}
+                  if(p.OriginalTrainerName!=reference.OriginalTrainerName){Reject("OT");return;}
+                  if(p.Language!=reference.Language){Reject("language");return;}
+                  if(p.Nature!=reference.Nature){Reject("nature");return;}
+                  if(p.IsShiny!=reference.IsShiny){Reject("shiny");return;}
+                  if(pids.Contains(p.PID)||ecs.Contains(p.EncryptionConstant)){Reject("identifier");return;}
                   var q=p.Clone();q.Ball=reference.Ball;q.MetDate=reference.MetDate;
                   if(q is IHandlerUpdate handler)handler.UpdateHandler(sav);
                   q.RefreshChecksum();
-                  if(!Valid(q))return;
+                  if(!Valid(q)){Reject("legality");if(string.IsNullOrEmpty(error))error=new LegalityAnalysis(q).Report();return;}
                   if(best==null||Score(q)>Score(best))best=q;
               }
               try{
                   var blank=new PK7{Species=species,Form=0};
+                  blank.Version=reference.Version; blank.Gender=blank.GetSaneGender();
                   var encounters=EncounterMovesetGenerator.GenerateEncounters(blank,ReadOnlyMemory<ushort>.Empty,reference.Version)
                     .Where(e=>e is IEncounterConvertible)
                     .OrderByDescending(e=>Kind(e.GetType().Name))
@@ -197,10 +207,12 @@ jobs:
                               if(!evolved.IsNicknamed)evolved.ClearNickname();
                               int ability=evolved.AbilityNumber==4?2:evolved.AbilityNumber==2?1:0;
                               evolved.RefreshAbility(ability);
+                          evolved.Ball=reference.Ball; evolved.MetDate=reference.MetDate;
+                          if(evolved is IHandlerUpdate eh)eh.UpdateHandler(sav);
                               for(int level=Math.Max(1,(int)p.CurrentLevel);level<=100;level++){
                                   evolved.CurrentLevel=(byte)level;
                                   evolved.RefreshChecksum();
-                                  if(!Valid(evolved))continue;
+                                  if(!Valid(evolved)){Reject("evolution-legality");if(string.IsNullOrEmpty(error))error=new LegalityAnalysis(evolved).Report();continue;}
                                   Consider(evolved);
                                   break;
                               }
@@ -219,7 +231,7 @@ jobs:
                       Consider(ModLogic.GenerateDexFillCandidate(sav,tr,species,0,reference.IsShiny,reference.Nature,false));
                   }catch(Exception ex){error=ex.GetType().Name+": "+ex.Message;}
               }
-              if(best==null){Record(new{species,reference=reference.Species,status="NO_STRICT_CANDIDATE",error});continue;}
+              if(best==null){Record(new{species,reference=reference.Species,status="NO_STRICT_CANDIDATE",error,diagnostics});continue;}
               slots[idx]=best;pids.Add(best.PID);ecs.Add(best.EncryptionConstant);
               SaveCheckpoint();
               var match=new LegalityAnalysis(best).EncounterOriginal;
@@ -239,7 +251,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: USUM-dex-fill-v13-portable
+          name: USUM-dex-fill-v15-portable
           path: |
             cli-linux/
             cli-win/
