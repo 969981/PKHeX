@@ -1,4 +1,4 @@
-name: USUM dex fill V1.1 portable builder
+name: USUM dex fill V1.3 encounter-first builder
 on:
   push:
     branches: [ci/usum-dex-fill-v11]
@@ -28,7 +28,7 @@ jobs:
           $anchor = '    public static bool GetRandomEncounter(this ITrainerInfo tr, ushort species, byte form, bool shiny, bool alpha, out PKM? pk)'
           if (-not $s.Contains($anchor)) { throw 'Pinned ModLogic API changed' }
           $helper = @'
-              public static PKM? GenerateDexFillCandidate(ITrainerInfo target, ITrainerInfo origin, ushort species, byte form, bool shiny, Nature? nature)
+              public static PKM? GenerateDexFillCandidate(ITrainerInfo target, ITrainerInfo origin, ushort species, byte form, bool shiny, Nature? nature, bool requestPerfect = false)
               {
                   var blank = GetLivingDexBlank(target);
                   blank.Species = species;
@@ -36,7 +36,7 @@ jobs:
                   blank.Gender = blank.GetSaneGender();
                   var text = GetShowdownFirstLine(blank);
                   if (nature is not null) text += Environment.NewLine + nature.Value + " Nature";
-                  text += Environment.NewLine + "IVs: 31 HP / 31 Atk / 31 Def / 31 SpA / 31 SpD / 31 Spe";
+                  if (requestPerfect) text += Environment.NewLine + "IVs: 31 HP / 31 Atk / 31 Def / 31 SpA / 31 SpD / 31 Spe";
                   var cfg = new LivingDexConfig
                   {
                       IncludeForms = true, SetShiny = shiny, UseLivingDexMinimumLevel = true,
@@ -56,6 +56,7 @@ jobs:
           using System.Linq;
           using System.Collections.Generic;
           using System.Text.Json;
+          using System.Security.Cryptography;
           using PKHeX.Core;
           using PKHeX.Core.AutoMod;
 
@@ -95,65 +96,138 @@ jobs:
               if(index>=0 && index<807 && slots[index]==null){slots[index]=p; occupied.Add(p);}
           }
           var remaining=original.Where(p=>!occupied.Contains(p)).ToList();
-          for(int i=0;i<remaining.Count && i<153;i++)slots[807+i]=remaining[i];
+          if(remaining.Count>153)throw new Exception("No capacity to preserve extras");
+          for(int i=0;i<remaining.Count;i++)slots[807+i]=remaining[i];
           var pids=original.Select(p=>p.PID).ToHashSet();
           var ecs=original.Select(p=>p.EncryptionConstant).ToHashSet();
-          var report=new List<object>();
-          var generated=new List<(int Index,PKM Entity)>();
           var tree=EvolutionTree.GetEvolutionTree(EntityContext.Gen7);
+          var checkpoint=Path.Combine(output,"main.partial");
+          var journal=Path.Combine(output,"journal.jsonl");
+          var identity=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(input)));
+          var identityPath=Path.Combine(output,"input.sha256");
+          if(File.Exists(identityPath)&&File.ReadAllText(identityPath)!=identity)throw new Exception("Checkpoint belongs to different source");
+          File.WriteAllText(identityPath,identity);
+          if(File.Exists(checkpoint)){
+              var resumed=SaveUtil.GetSaveFile(checkpoint)??throw new Exception("Bad checkpoint");
+              if(!resumed.ChecksumsValid)throw new Exception("Bad checkpoint checksum");
+              for(int i=0;i<807;i++){
+                  var p=resumed.BoxData[i];
+                  if(slots[i]!=null||p.Species==0)continue;
+                  if(p.Species!=i+1||!Valid(p)||pids.Contains(p.PID)||ecs.Contains(p.EncryptionConstant))throw new Exception("Checkpoint generated entity invalid");
+                  slots[i]=p.Clone();pids.Add(p.PID);ecs.Add(p.EncryptionConstant);
+              }
+          }
+          void Record(object result)=>File.AppendAllText(journal,JsonSerializer.Serialize(result)+Environment.NewLine);
+          void SaveCheckpoint(){
+              for(int i=0;i<960;i++)sav.SetBoxSlotAtIndex(slots[i]??new PK7(),i,EntityImportSettings.None);
+              var data=sav.Write();
+              var check=SaveUtil.GetSaveFile(data)??throw new Exception("Readback failed");
+              if(!check.ChecksumsValid)throw new Exception("Save checksum failed");
+              for(int i=0;i<960;i++){
+                  var p=slots[i];var q=check.BoxData[i];
+                  if(p==null){if(q.Species!=0)throw new Exception("Empty slot mismatch");continue;}
+                  if(q.Species!=p.Species||q.Form!=p.Form||q.PID!=p.PID||q.EncryptionConstant!=p.EncryptionConstant||q.ID32!=p.ID32)throw new Exception("Slot readback mismatch "+i);
+              }
+              File.WriteAllBytes(checkpoint+".tmp",data.ToArray());
+              File.Move(checkpoint+".tmp",checkpoint,true);
+          }
           int attempts=args.Length>2?Math.Clamp(int.Parse(args[2]),1,64):8;
-          for(ushort species=1;species<=807;species++){
+          int first=args.Length>3?Math.Clamp(int.Parse(args[3]),1,807):1;
+          int last=args.Length>4?Math.Clamp(int.Parse(args[4]),first,807):807;
+          bool SameVisibleID(PKM p,PKM r)=>r.Generation>=7?p.ID32%1000000==r.ID32%1000000:p.TID16==r.TID16;
+          int Kind(string name)=>name.Contains("Egg",StringComparison.OrdinalIgnoreCase)?0:name.Contains("Slot",StringComparison.OrdinalIgnoreCase)||name.Contains("Wild",StringComparison.OrdinalIgnoreCase)?3:1;
+          for(ushort species=(ushort)first;species<=last;species++){
               int idx=species-1;
               if(slots[idx]!=null)continue;
               var family=tree.GetEvolutionsAndPreEvolutions(species,0).Select(x=>x.Species).ToHashSet();
               var pre=tree.Reverse.GetPreEvolutions(species,0).Select(x=>x.Species).ToHashSet();
               var reference=original.Where(p=>family.Contains(p.Species))
-                  .OrderBy(p=>pre.Contains(p.Species)?0:1)
-                  .ThenBy(p=>p.Form==0?0:1).ThenBy(p=>Math.Abs(p.Species-species)).FirstOrDefault();
-              if(reference==null){report.Add(new{species,status="NO_REFERENCE_REVIEW"});continue;}
+                  .OrderBy(p=>pre.Contains(p.Species)?0:1).ThenBy(p=>p.Form==0?0:1).ThenBy(p=>Math.Abs(p.Species-species)).FirstOrDefault();
+              if(reference==null){Record(new{species,status="NO_REFERENCE_REVIEW"});continue;}
               PKM? best=null;
               string error="";
-              for(int n=0;n<attempts;n++){
-                  try{
+              string referenceType=new LegalityAnalysis(reference).EncounterOriginal.GetType().Name;
+              long Score(PKM q){
+                  var encounter=new LegalityAnalysis(q).EncounterOriginal;
+                  int kind=Kind(encounter.GetType().Name);
+                  int direct=encounter.Species==species?1:0;
+                  int similar=(q.MetLocation==reference.MetLocation?2:0)+(encounter.GetType().Name==referenceType?1:0);
+                  return kind*10000000000L+direct*1000000000L+similar*100000000L+IV(q)*10000L+(100-q.CurrentLevel)*10L+(q.IsShiny&&Xor(q)==0?1:0);
+              }
+              void Consider(PKM? raw){
+                  if(raw==null)return;
+                  var p=raw.Format==7?raw:EntityConverter.ConvertToType(raw,sav.PKMType,out _);
+                  if(p==null||p.Species!=species||p.Form!=0||p.Version!=reference.Version||!SameVisibleID(p,reference)||p.OriginalTrainerName!=reference.OriginalTrainerName||p.Language!=reference.Language||p.Nature!=reference.Nature||p.IsShiny!=reference.IsShiny)return;
+                  if(pids.Contains(p.PID)||ecs.Contains(p.EncryptionConstant))return;
+                  var q=p.Clone();q.Ball=reference.Ball;q.MetDate=reference.MetDate;
+                  if(q is IHandlerUpdate handler)handler.UpdateHandler(sav);
+                  q.RefreshChecksum();
+                  if(!Valid(q))return;
+                  if(best==null||Score(q)>Score(best))best=q;
+              }
+              try{
+                  var blank=new PK7{Species=species,Form=0};
+                  var encounters=EncounterMovesetGenerator.GenerateEncounters(blank,ReadOnlyMemory<ushort>.Empty,reference.Version)
+                    .Where(e=>e is IEncounterConvertible)
+                    .OrderByDescending(e=>Kind(e.GetType().Name))
+                    .ThenByDescending(e=>e.Species==species)
+                    .ThenByDescending(e=>e.GetType().Name==referenceType).Take(64).ToArray();
+                  for(int n=0;n<attempts;n++){
                       var tr=BlankSaveFile.Get(reference.Version,reference.OriginalTrainerName,(LanguageID)reference.Language);
-                      tr.TID16=reference.TID16; tr.SID16=n==0?reference.SID16:(ushort)Random.Shared.Next(65536);
+                      tr.ID32=reference.ID32;
+                      if(n>0){
+                          if(reference.Generation>=7){
+                              uint visible=reference.ID32%1000000;
+                              tr.ID32=visible+(uint)Random.Shared.Next(4294)*1000000u;
+                          }else tr.SID16=(ushort)Random.Shared.Next(65536);
+                      }
                       APILegality.PriorityOrder=[reference.Version];
                       RecentTrainerCache.SetRecentTrainer(tr);
-                      var p=ModLogic.GenerateDexFillCandidate(sav,tr,species,0,reference.IsShiny,reference.Nature);
-                      if(p==null)continue;
-                      if(p.Format!=7)p=EntityConverter.ConvertToType(p,sav.PKMType,out _);
-                      if(p==null || p.Species!=species || p.Form!=0 || p.Version!=reference.Version || p.TID16!=reference.TID16 || p.OriginalTrainerName!=reference.OriginalTrainerName || p.Language!=reference.Language || p.Nature!=reference.Nature || p.IsShiny!=reference.IsShiny)continue;
-                      if(pids.Contains(p.PID)||ecs.Contains(p.EncryptionConstant))continue;
-                      var candidate=p.Clone();
-                      candidate.Ball=reference.Ball;
-                      candidate.MetDate=reference.MetDate;
-                      candidate.RefreshChecksum();
-                      if(!Valid(candidate))continue;
-                      p=candidate;
-                      long Score(PKM q)=>((long)(new LegalityAnalysis(q).EncounterOriginal.Species==species?1:0)*10000000L)+IV(q)*10000L+(100-q.CurrentLevel)*10L+(Xor(q)==0?1:0);
-                      if(best==null||Score(p)>Score(best))best=p;
+                      foreach(var enc in encounters){
+                          if(enc is not IEncounterConvertible cv)continue;
+                          try{
+                              var criteria=EncounterCriteria.Unrestricted with{Nature=reference.Nature,Shiny=reference.IsShiny?Shiny.Always:Shiny.Never};
+                              var origin=cv.ConvertToPKM(tr,criteria);
+                              var p=origin.Format==7?origin:EntityConverter.ConvertToType(origin,sav.PKMType,out _);
+                              if(p==null)continue;
+                              if(p.Species==species){Consider(p);continue;}
+                              if(!pre.Contains(p.Species))continue;
+                              var evolved=p.Clone();
+                              evolved.Species=species;evolved.Form=0;
+                              if(!evolved.IsNicknamed)evolved.ClearNickname();
+                              int ability=evolved.AbilityNumber==4?2:evolved.AbilityNumber==2?1:0;
+                              evolved.RefreshAbility(ability);
+                              for(int level=Math.Max(1,(int)p.CurrentLevel);level<=100;level++){
+                                  evolved.CurrentLevel=(byte)level;
+                                  evolved.RefreshChecksum();
+                                  if(!Valid(evolved))continue;
+                                  Consider(evolved);
+                                  break;
+                              }
+                          }catch(Exception ex){error=ex.GetType().Name+": "+ex.Message;}
+                      }
+                      if(best!=null && IV(best)==186 && (!best.IsShiny||Xor(best)==0)&&Kind(new LegalityAnalysis(best).EncounterOriginal.GetType().Name)==3)break;
+                  }
+              }catch(Exception ex){error=ex.GetType().Name+": "+ex.Message;}
+              // Fallback only if database-driven generation found no valid result; do not force 6V.
+              if(best==null){
+                  try{
+                      var tr=BlankSaveFile.Get(reference.Version,reference.OriginalTrainerName,(LanguageID)reference.Language);
+                      tr.ID32=reference.ID32;
+                      APILegality.PriorityOrder=[reference.Version];
+                      RecentTrainerCache.SetRecentTrainer(tr);
+                      Consider(ModLogic.GenerateDexFillCandidate(sav,tr,species,0,reference.IsShiny,reference.Nature,false));
                   }catch(Exception ex){error=ex.GetType().Name+": "+ex.Message;}
               }
-              if(best==null){report.Add(new{species,reference=reference.Species,status="NO_STRICT_CANDIDATE",error});continue;}
-              slots[idx]=best; generated.Add((idx,best)); pids.Add(best.PID); ecs.Add(best.EncryptionConstant);
-              report.Add(new{species,reference=reference.Species,status="GENERATED",iv=IV(best),level=best.CurrentLevel,shinyXor=Xor(best),pid=best.PID,ec=best.EncryptionConstant});
-              Console.WriteLine($"GENERATED {species} from {reference.Species} IV={IV(best)} LV={best.CurrentLevel}");
+              if(best==null){Record(new{species,reference=reference.Species,status="NO_STRICT_CANDIDATE",error});continue;}
+              slots[idx]=best;pids.Add(best.PID);ecs.Add(best.EncryptionConstant);
+              SaveCheckpoint();
+              var match=new LegalityAnalysis(best).EncounterOriginal;
+              Record(new{species,reference=reference.Species,status="GENERATED",encounter=match.GetType().Name,encounterSpecies=match.Species,iv=IV(best),level=best.CurrentLevel,shinyXor=Xor(best),pid=best.PID,ec=best.EncryptionConstant});
+              Console.WriteLine($"GENERATED {species} from {reference.Species} IV={IV(best)} LV={best.CurrentLevel} source={match.GetType().Name} xor={Xor(best)}");
           }
-          var blankSlot=new PK7();
-          for(int i=0;i<960;i++)sav.SetBoxSlotAtIndex(slots[i]??blankSlot,i,EntityImportSettings.None);
-          var data=sav.Write();
-          var check=SaveUtil.GetSaveFile(data)??throw new Exception("Readback failed");
-          if(!check.ChecksumsValid)throw new Exception("Save checksum failed");
-          foreach(var (i,p) in generated){
-              var q=check.BoxData[i];
-              if(!Valid(q)||q.Species!=p.Species||q.PID!=p.PID||q.EncryptionConstant!=p.EncryptionConstant||q.ID32!=p.ID32)throw new Exception("Generated slot readback mismatch "+i);
-          }
-          var originalIDs=original.Select(p=>(p.Species,p.Form,p.PID,p.EncryptionConstant,p.ID32)).OrderBy(x=>x).ToArray();
-          var kept=check.BoxData.Where(p=>p.Species>0).Select(p=>(p.Species,p.Form,p.PID,p.EncryptionConstant,p.ID32)).ToList();
-          foreach(var key in originalIDs)if(!kept.Remove(key))throw new Exception("Original entity missing from output");
-          File.WriteAllBytes(Path.Combine(output,"main.partial"),data.ToArray());
-          File.WriteAllText(Path.Combine(output,"report.json"),JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));
-          Console.WriteLine($"Generated={generated.Count} Missing={slots.Take(807).Count(p=>p==null)}. Partial output; not a full-form acceptance.");
+          SaveCheckpoint();
+          Console.WriteLine($"Coverage={slots.Take(807).Count(p=>p!=null)}/807. Partial output; not full-form acceptance.");
           CS
       - name: Build portable CLI
         run: dotnet publish plugin/CindyDex.Cli -c Release -r linux-x64 --self-contained true -o cli-linux
@@ -165,7 +239,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: USUM-dex-fill-v11-portable
+          name: USUM-dex-fill-v13-portable
           path: |
             cli-linux/
             cli-win/
