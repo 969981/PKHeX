@@ -36,7 +36,7 @@ jobs:
         if: startsWith(github.event.head_commit.message, 'release:')
         shell: pwsh
         run: |
-          $asset = 'PKHeX-Bank-BulkStorage-CloneAll-20261104-0660d1e1-win-x64.zip'
+          $asset = 'PKHeX-Bank-BulkStorage-CloneAll-20261212-cd20cbed-win-x64.zip'
           if (Test-Path $asset) { Remove-Item $asset -Force }
           Compress-Archive -Path publish\* -DestinationPath $asset -CompressionLevel Optimal
 
@@ -46,23 +46,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = 'bank-bulk-clone-20261104-0660d1e1-r1'
-          $asset = 'PKHeX-Bank-BulkStorage-CloneAll-20261104-0660d1e1-win-x64.zip'
+          $tag = 'bank-bulk-clone-20261212-cd20cbed-r1'
+          $asset = 'PKHeX-Bank-BulkStorage-CloneAll-20261212-cd20cbed-win-x64.zip'
           $notes = @'
           ## Changes
-          - Synced all 27 kwsch/PKHeX master commits through 0660d1e1 (2026-11-01).
-          - Retains official HOME/Gen3 legality logic and the BulkStorage handling-trainer fix.
-          - Restores compatibility with legacy compact Pokémon Bank images sized `0xACA48` whose revision field is already Gen7 / revision 2.
+          - Synced 32 additional master commits through cd20cbed02fb.
+          - Retains updated upstream HOME/Gen3 legality logic and the BulkStorage handling-trainer fix.
+          - Retains compatibility with legacy compact Pokémon Bank images sized `0xACA48` whose revision field is already Gen7 / revision 2.
           - These compact Gen7 images are preserved at `0xACA48` instead of being rejected or incorrectly forced through the Gen6 upgrade path.
           - Official compact Gen6 / revision 1 Bank images still upgrade to the current full `0xBB518` layout.
           - Real full Gen7 Bank images remain supported unchanged.
           - Keeps Ctrl + Shift + click clone-to-all-boxes behavior.
 
           ## Verification
-          - Added `Bank7LegacyCompactTests` covering both compact Gen7 preservation and compact Gen6 upgrade behavior.
+          - `Bank7LegacyCompactTests` covering both compact Gen7 preservation and compact Gen6 upgrade behavior.
           - Dedicated BulkStorage handling-trainer regression test still passes.
           - Clone-all-boxes regression test passes.
           - Core test suite passed with the workflow's existing baseline exclusion.
           - Release-mode Win-x64 publish passed.
           '@
-          gh release create $tag $asset --target $env:GITHUB_SHA --title 'PKHeX Bank BulkStorage Clone-All 2026-11-04 (upstream 0660d1e1)' --notes $notes
+          gh release create $tag $asset --target $env:GITHUB_SHA --title 'PKHeX Bank BulkStorage Clone-All 2026-12-12 (upstream cd20cbed)' --notes $notes
