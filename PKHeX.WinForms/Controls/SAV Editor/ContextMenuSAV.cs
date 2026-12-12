@@ -29,7 +29,8 @@ public partial class ContextMenuSAV : UserControl
             case Keys.Control: ClickView(sender, e); break;
             case Keys.Control | Keys.Shift: ClickCloneAllBoxes(sender, e); break;
             case Keys.Shift: ClickSet(sender, e); break;
-            case Keys.Control | Keys.Shift: ClickSetVerbatim(sender, e); break;
+            // Keep the Bank clone-all shortcut; verbatim import remains available in the context menu.
+            case Keys.Control | Keys.Shift | Keys.Alt: ClickSetVerbatim(sender, e); break;
             case Keys.Alt: ClickDelete(sender, e); break;
             default:
                 return;
