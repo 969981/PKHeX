@@ -1,0 +1,39 @@
+name: Generic legacy RNG witness audit
+on:
+  push:
+    branches: [yuan-v34-public-audit]
+    paths:
+      - 'tools/yuan-v34-public-audit/**'
+      - '.github/workflows/yuan-v34-public-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin public Pokefinder engine
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch bdsp-fishing-fix https://github.com/969981/PokeFinder.git "$RUNNER_TEMP/pokefinder"
+          git -C "$RUNNER_TEMP/pokefinder" fetch --depth 1 origin ef770df8c1b4bea18250a6b7f260a03f970d22ef
+          git -C "$RUNNER_TEMP/pokefinder" checkout --detach ef770df8c1b4bea18250a6b7f260a03f970d22ef
+      - name: Generate generic legacy ID witness tables
+        run: |
+          set -euo pipefail
+          mkdir -p rng-witness-output
+          pf="$RUNNER_TEMP/pokefinder/Source"
+          g++ -std=c++17 -O3 -DSIMD=0 -I"$pf" tools/yuan-v34-public-audit/id_table.cpp "$pf/Core/Gen4/Generators/IDGenerator4.cpp" "$pf/Core/Parents/Filters/IDFilter.cpp" -o "$RUNNER_TEMP/id_table"
+          "$RUNNER_TEMP/id_table" rng-witness-output 8888 18888
+          python3 -c 'import json,csv,pathlib; p=pathlib.Path("rng-witness-output"); a={f.name:sum(1 for _ in csv.DictReader(open(f))) for f in p.glob("*.csv")}; (p/"summary.json").write_text(json.dumps(a,indent=2)); print(a)'
+      - name: Publish generic tables only
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c yuan-v34-public-results-${GITHUB_RUN_ID}
+          git add -f rng-witness-output
+          git commit -m "Generic RNG witness lookup tables"
+          git push origin HEAD
