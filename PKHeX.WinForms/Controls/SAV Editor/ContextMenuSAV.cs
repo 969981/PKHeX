@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows.Forms;
 using PKHeX.Core;
 
@@ -28,6 +29,7 @@ public partial class ContextMenuSAV : UserControl
             case Keys.Control: ClickView(sender, e); break;
             case Keys.Control | Keys.Shift: ClickCloneAllBoxes(sender, e); break;
             case Keys.Shift: ClickSet(sender, e); break;
+            case Keys.Control | Keys.Shift: ClickSetVerbatim(sender, e); break;
             case Keys.Alt: ClickDelete(sender, e); break;
             default:
                 return;
@@ -71,6 +73,12 @@ public partial class ContextMenuSAV : UserControl
     }
 
     private void ClickSet(object sender, EventArgs e)
+        => ClickSetInternal(sender, default);
+
+    private void ClickSetVerbatim(object sender, EventArgs e)
+        => ClickSetInternal(sender, EntityImportSettings.Verbatim);
+
+    private void ClickSetInternal(object sender, EntityImportSettings settings)
     {
         var editor = Editor.PKMEditor;
         if (!editor.EditsComplete)
@@ -95,7 +103,9 @@ public partial class ContextMenuSAV : UserControl
 
         editor.NotifyWasExported(preModify);
         Manager.Hover.Stop();
-        Editor.Slots.Set(info.Slot, pk);
+        Editor.Slots.Set(info.Slot, pk, settings, out var changes);
+        if (changes != EntityWriteChanges.None)
+            Debug.WriteLine($"Slot write modifications: {changes}");
         Manager.SE.UpdateUndoRedo();
     }
 
@@ -152,11 +162,13 @@ public partial class ContextMenuSAV : UserControl
         var info = GetSenderInfo(sender);
         bool canView = !info.IsEmpty() || Main.HaX;
         bool canSet = info.CanWriteTo();
+        bool canSetVerbatim = canSet && (ModifierKeys == Keys.Control || Main.Settings.Display.SlotVerbatimAlwaysVisible);
         bool canDelete = canSet && canView;
         bool canLegality = (ModifierKeys == Keys.Control || Main.Settings.Display.SlotLegalityAlwaysVisible) && canView && RequestEditorLegality is not null;
 
         ToggleItem(mnuView, canView);
         ToggleItem(mnuSet, canSet);
+        ToggleItem(mnuSetVerbatim, canSetVerbatim);
         ToggleItem(mnuDelete, canDelete);
         ToggleItem(mnuLegality, canLegality);
 
