@@ -1,0 +1,47 @@
+name: USUM historical event import
+on:
+  push:
+    branches: [ci/usum-historical-events-20261213]
+    paths:
+      - 'tools/USUMEventImport/**'
+      - '.github/workflows/usum-historical-events.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Download archived wondercards
+        run: python tools/USUMEventImport/fetch_cards.py
+      - name: Run native and PK7 legality smoke test
+        run: dotnet run --project tools/USUMEventImport/USUMEventImport.csproj -c Release -- --smoke cards test-output
+      - name: Upload audit and public synthetic test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: USUM-event-smoke
+          path: test-output/
+          retention-days: 7
+  portable:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, linux-x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build portable local importer
+        run: dotnet publish tools/USUMEventImport/USUMEventImport.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: USUMEventImport-${{ matrix.rid }}
+          path: publish/
+          retention-days: 7
