@@ -1,0 +1,5 @@
+import urllib.request, urllib.parse, pathlib
+out=pathlib.Path("cards"); out.mkdir(exist_ok=True)
+for name, path in [["Gardevoir.wc6full","6/Wondercards/JPN/0168 XYORAS - キミア Shiny Gardevoir (JPN).wc6full"],["Magikarp.wc7full","7/3DS/Wondercards/ENG/0218 SM - Lunar Shiny Magikarp (ENG).wc7full"],["Raikou.wc4","4/Wondercards/ENG/059 DPPtHGSS - Winter Raikou (ENG).wc4"],["Entei.wc4","4/Wondercards/ENG/060 DPPtHGSS - Winter Entei (ENG).wc4"],["Suicune.wc4","4/Wondercards/ENG/061 DPPtHGSS - Winter Suicune (ENG).wc4"],["Ho-Oh.wc6full","6/Wondercards/JPN/0164 ORAS - ＰＣキョウト Shiny Ho-Oh (JPN).wc6full"],["Volcarona.pgf","5/Wondercards/KOR/0094 BW - 선발전12 Volcarona (KOR).pgf"],["Genesect.pgf","5/Wondercards/JPN/0136 BWB2W2 - えいがかん Shiny Genesect (JPN).pgf"],["Deoxys.pgf","5/Wondercards/ENG/0133 B2W2 - Plasma Deoxys (ENG).pgf"]]:
+    url="https://raw.githubusercontent.com/projectpokemon/EventsGallery/master/"+urllib.parse.quote("Released/Gen "+path)
+    (out/name).write_bytes(urllib.request.urlopen(url,timeout=30).read())
