@@ -1,4 +1,4 @@
-name: USUM independent Pikachu and Eevee RNG search
+name: USUM independent Pikachu and Eevee RNG search V2
 on:
   push:
     branches: [ci/usum-independent-rng-20261216]
@@ -71,9 +71,9 @@ jobs:
                     if(origin.Nature!=reference.Nature||Xor(origin)!=0||!Deep(origin)){Reject("origin");continue;}
                     var p=origin.Format==7?origin:EntityConverter.ConvertToType(origin,sav.PKMType,out _);
                     if(p==null||p.Species!=species||p.Form!=0||p.Version!=reference.Version||p.Nature!=reference.Nature||p.Language!=(int)LanguageID.Japanese||Xor(p)!=0||pids.Contains(p.PID)||ecs.Contains(p.EncryptionConstant)){Reject("constraints");continue;}
-                    if(p is IHandlerUpdate h)h.UpdateHandler(sav);
+                    if(p is IHandlerUpdate h && (p.ID32!=sav.ID32 || p.OriginalTrainerName!=sav.OT || p.OriginalTrainerGender!=sav.Gender))h.UpdateHandler(sav);
                     p.RefreshChecksum();
-                    if(!Deep(p)){Reject("transfer");continue;}
+                    if(!Deep(p)){if(!failures.ContainsKey("transfer"))Console.WriteLine("TRANSFER_DIAGNOSTIC "+new LegalityAnalysis(p).Report());Reject("transfer");continue;}
                     var la=new LegalityAnalysis(p);
                     var e=la.EncounterOriginal;
                     bool same=e.GetType()==refEncounter.GetType()&&Location(e)==Location(refEncounter);
@@ -90,7 +90,8 @@ jobs:
           EncounterEvent.RefreshMGDB();
           bool smoke=args.Length==1&&args[0]=="--smoke";
           if(!smoke&&args.Length!=2)throw new ArgumentException("Usage: IndependentRng INPUT_MAIN OUTPUT_MAIN");
-          SAV7USUM sav=smoke?new SAV7USUM():new SAV7USUM(File.ReadAllBytes(args[0]));
+          SAV7USUM sav=smoke?(SAV7USUM)BlankSaveFile.Get(GameVersion.US,"テスト",LanguageID.Japanese):new SAV7USUM(File.ReadAllBytes(args[0]));
+          if(smoke){sav.TID16=12345;sav.SID16=23456;}
           if(!smoke&&!sav.ChecksumsValid)throw new Exception("Invalid input checksum");
           RecentTrainerCache.SetRecentTrainer(sav);
           var original=sav.BoxData.Where(p=>p.Species!=0).ToArray();
