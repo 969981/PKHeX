@@ -1,4 +1,4 @@
-name: USUM independent Pikachu and Eevee RNG search V2
+name: USUM independent Pikachu and Eevee RNG search V3
 on:
   push:
     branches: [ci/usum-independent-rng-20261216]
@@ -42,9 +42,66 @@ jobs:
           static object Row(PKM p,int slot){
               var a=new LegalityAnalysis(p);
               var m=a.Info.PIDParsed?a.Info.PIDIV:MethodFinder.Analyze(p);
-              return new {slot,species=p.Species,version=p.Version.ToString(),nature=p.Nature.ToString(),language=p.Language,level=p.CurrentLevel,iv=IV(p),pid=p.PID.ToString("X8"),ec=p.EncryptionConstant.ToString("X8"),xor=Xor(p),method=m.Type.ToString(),seed=m.OriginSeed.ToString("X8"),encounter=a.EncounterOriginal.GetType().Name,location=Location(a.EncounterOriginal),legal=a.Valid,deep=Deep(p)};
+              return new {slot,species=p.Species,version=p.Version.ToString(),nature=p.Nature.ToString(),language=p.Language,ot=p.OriginalTrainerName,tid=p.TID16,sid=p.SID16,ball=p.Ball,gender=p.Gender,level=p.CurrentLevel,iv=IV(p),ivs=new[]{p.IV_HP,p.IV_ATK,p.IV_DEF,p.IV_SPA,p.IV_SPD,p.IV_SPE},pid=p.PID.ToString("X8"),ec=p.EncryptionConstant.ToString("X8"),xor=Xor(p),method=m.Type.ToString(),seed=m.OriginSeed.ToString("X8"),encounter=a.EncounterOriginal.GetType().Name,location=Location(a.EncounterOriginal),legal=a.Valid,deep=Deep(p)};
+          }
+          static PKM SearchGen3(SAV7USUM sav,PKM reference,HashSet<uint> pids,HashSet<uint> ecs){
+              var ra=new LegalityAnalysis(reference);
+              var original=ra.EncounterOriginal;
+              var blank=new PK7{Species=reference.Species,Form=0,Version=reference.Version,Gender=reference.Gender};
+              var encounters=EncounterMovesetGenerator.GenerateEncounters(blank,ReadOnlyMemory<ushort>.Empty,reference.Version)
+                .Where(e=>e.Species==reference.Species&&e.Form==0&&!e.IsEgg&&e is IEncounterConvertible&&e.Generation==3&&e.GetType()==original.GetType()&&Location(e)==Location(original)).ToArray();
+              if(encounters.Length==0)throw new Exception("No exact Gen3 reference encounter: "+original.Name+" / "+Location(original));
+              var tr=BlankSaveFile.Get(reference.Version,reference.OriginalTrainerName,LanguageID.Japanese);
+              tr.ID32=reference.ID32;tr.Gender=reference.OriginalTrainerGender;
+              RecentTrainerCache.SetRecentTrainer(tr);
+              var pool=new List<(uint pid,uint iv,uint seed,int score)>();
+              uint sx=(uint)(reference.TID16^reference.SID16);
+              Span<uint> seeds=stackalloc uint[LCRNG.MaxCountSeedsPID];
+              for(uint low=0;low<65536;low++){
+                  uint high=low^sx,pid=low|(high<<16);
+                  if(pid%25!=(uint)reference.Nature||pids.Contains(pid)||ecs.Contains(pid))continue;
+                  if(EntityGender.GetFromPIDAndRatio(pid,PersonalTable.E[reference.Species].Gender)!=reference.Gender)continue;
+                  int count=LCRNGReversal.GetSeeds(seeds,low<<16,high<<16);
+                  for(int i=0;i<count;i++){
+                      uint seed=seeds[i],s=LCRNG.Next2(seed);
+                      uint a=LCRNG.Next15(ref s),b=LCRNG.Next15(ref s),iv=a|(b<<15);
+                      int score=0;for(int k=0;k<30;k+=5)score+=(int)((iv>>k)&31);
+                      pool.Add((pid,iv,seed,score));
+                  }
+              }
+              Console.WriteLine("GEN3_POOL species="+reference.Species+" count="+pool.Count+" source="+original.GetType().Name+"/"+Location(original));
+              var templates=encounters.Select(e=>(enc:e,p:((IEncounterConvertible)e).ConvertToPKM(tr,EncounterCriteria.Unrestricted))).ToArray();
+              var fails=new Dictionary<string,int>();
+              void Reject(string reason)=>fails[reason]=fails.GetValueOrDefault(reason)+1;
+              foreach(var candidate in pool.OrderByDescending(x=>x.score)){
+                foreach(var (enc,template) in templates){
+                  try{
+                    var p3=(PK3)template.Clone();
+                    p3.PID=candidate.pid;p3.IV32=candidate.iv;
+                    p3.RefreshAbility((int)(candidate.pid&1));
+                    p3.Ball=reference.Ball;
+                    p3.RefreshChecksum();
+                    var oa=new LegalityAnalysis(p3);
+                    if(!Deep(p3)||oa.EncounterOriginal.GetType()!=original.GetType()||Location(oa.EncounterOriginal)!=Location(original)){Reject("origin-frame");continue;}
+                    var p=EntityConverter.ConvertToType(p3,sav.PKMType,out _);
+                    if(p==null){Reject("convert");continue;}
+                    if(p is IHandlerUpdate h && (p.ID32!=sav.ID32||p.OriginalTrainerName!=sav.OT||p.OriginalTrainerGender!=sav.Gender))h.UpdateHandler(sav);
+                    p.MetDate=reference.MetDate;p.RefreshChecksum();
+                    if(p.Species!=reference.Species||p.Version!=reference.Version||p.ID32!=reference.ID32||p.OriginalTrainerName!=reference.OriginalTrainerName||p.OriginalTrainerGender!=reference.OriginalTrainerGender||p.Gender!=reference.Gender||p.Ball!=reference.Ball||p.Nature!=reference.Nature||p.Language!=(int)LanguageID.Japanese||Xor(p)!=0||pids.Contains(p.PID)||ecs.Contains(p.EncryptionConstant)){Reject("constraints");continue;}
+                    if(!Deep(p)){if(!fails.ContainsKey("transfer"))Console.WriteLine("GEN3_TRANSFER "+new LegalityAnalysis(p).Report());Reject("transfer");continue;}
+                    var pa=new LegalityAnalysis(p);
+                    if(pa.EncounterOriginal.GetType()!=original.GetType()||Location(pa.EncounterOriginal)!=Location(original)){Reject("source");continue;}
+                    if(!MethodFinder.GetLCRNGMethod1Match(p,out uint witness)){Reject("method1");continue;}
+                    Console.WriteLine($"GEN3_WITNESS {p.Species} {candidate.pid:X8} {witness:X8} IV={candidate.score}");
+                    pids.Add(p.PID);ecs.Add(p.EncryptionConstant);
+                    return p;
+                  }catch(Exception ex){Reject(ex.GetType().Name);}
+                }
+              }
+              throw new Exception("No exact Gen3 candidate: "+JsonSerializer.Serialize(fails));
           }
           static PKM Search(SAV7USUM sav,PKM reference,HashSet<uint> pids,HashSet<uint> ecs,int attempts){
+              if(reference.Generation==3)return SearchGen3(sav,reference,pids,ecs);
               ushort species=reference.Species;
               var refEncounter=new LegalityAnalysis(reference).EncounterOriginal;
               var blank=new PK7{Species=species,Form=0,Version=reference.Version,Gender=reference.Gender};
