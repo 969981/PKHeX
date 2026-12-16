@@ -1,0 +1,165 @@
+name: USUM independent Pikachu and Eevee RNG search
+on:
+  push:
+    branches: [ci/usum-independent-rng-20261216]
+    paths: ['.github/workflows/usum-independent-rng.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build independent search CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet new console -o "$RUNNER_TEMP/independent" --framework net10.0 --no-restore
+          dotnet add "$RUNNER_TEMP/independent" reference "$GITHUB_WORKSPACE/PKHeX.Core/PKHeX.Core.csproj"
+          cat > "$RUNNER_TEMP/independent/Program.cs" <<'CS'
+          using System;
+          using System.IO;
+          using System.Linq;
+          using System.Collections.Generic;
+          using System.Text.Json;
+          using PKHeX.Core;
+          using PKHeX.Core.Bulk;
+          
+          static uint Xor(PKM p)=>(uint)(p.TID16^p.SID16^(p.PID>>16)^(p.PID&65535));
+          static int IV(PKM p)=>p.IV_HP+p.IV_ATK+p.IV_DEF+p.IV_SPA+p.IV_SPD+p.IV_SPE;
+          static bool Deep(PKM p){
+              var a=new LegalityAnalysis(p);
+              return p.ChecksumValid&&a.Valid&&a.Info.PIDIVMatches&&
+                (a.EncounterOriginal is not IEncounterSlot34||(a.Info.FrameMatches&&a.Info.PIDIV.Lead!=LeadRequired.Invalid));
+          }
+          static string Fullwidth(string s)=>new string(s.Select(c=>c>='!'&&c<='~'?(char)(c+0xFEE0):c==' '?'　':c).ToArray());
+          static uint Location(IEncounterable e)=>e is ILocation l?l.Location:0u;
+          static object Row(PKM p,int slot){
+              var a=new LegalityAnalysis(p);
+              var m=a.Info.PIDParsed?a.Info.PIDIV:MethodFinder.Analyze(p);
+              return new {slot,species=p.Species,version=p.Version.ToString(),nature=p.Nature.ToString(),language=p.Language,level=p.CurrentLevel,iv=IV(p),pid=p.PID.ToString("X8"),ec=p.EncryptionConstant.ToString("X8"),xor=Xor(p),method=m.Type.ToString(),seed=m.OriginSeed.ToString("X8"),encounter=a.EncounterOriginal.GetType().Name,location=Location(a.EncounterOriginal),legal=a.Valid,deep=Deep(p)};
+          }
+          static PKM Search(SAV7USUM sav,PKM reference,HashSet<uint> pids,HashSet<uint> ecs,int attempts){
+              ushort species=reference.Species;
+              var refEncounter=new LegalityAnalysis(reference).EncounterOriginal;
+              var blank=new PK7{Species=species,Form=0,Version=reference.Version,Gender=reference.Gender};
+              var encounters=EncounterMovesetGenerator.GenerateEncounters(blank,ReadOnlyMemory<ushort>.Empty,reference.Version)
+                .Where(e=>e.Species==species&&e.Form==0&&!e.IsEgg&&e is IEncounterConvertible&&e.Shiny!=Shiny.Never)
+                .OrderByDescending(e=>e.GetType()==refEncounter.GetType()&&Location(e)==Location(refEncounter))
+                .ThenByDescending(e=>e.GetType().Name.Contains("Slot"))
+                .Take(24).ToArray();
+              if(encounters.Length==0)throw new Exception("No direct encounter for "+species+" in "+reference.Version);
+              PKM? best=null;
+              long bestScore=long.MinValue;
+              var tr=BlankSaveFile.Get(reference.Version,Fullwidth(reference.OriginalTrainerName),LanguageID.Japanese);
+              tr.ID32=reference.ID32;
+              RecentTrainerCache.SetRecentTrainer(tr);
+              var criteria=EncounterCriteria.Unrestricted with {Nature=reference.Nature,Shiny=Shiny.AlwaysSquare};
+              var failures=new Dictionary<string,int>();
+              void Reject(string reason)=>failures[reason]=failures.GetValueOrDefault(reason)+1;
+              for(int n=0;n<attempts;n++){
+                foreach(var enc in encounters){
+                  try{
+                    if(enc is not IEncounterConvertible cv)continue;
+                    var origin=cv.ConvertToPKM(tr,criteria);
+                    origin.RefreshChecksum();
+                    if(origin.Nature!=reference.Nature||Xor(origin)!=0||!Deep(origin)){Reject("origin");continue;}
+                    var p=origin.Format==7?origin:EntityConverter.ConvertToType(origin,sav.PKMType,out _);
+                    if(p==null||p.Species!=species||p.Form!=0||p.Version!=reference.Version||p.Nature!=reference.Nature||p.Language!=(int)LanguageID.Japanese||Xor(p)!=0||pids.Contains(p.PID)||ecs.Contains(p.EncryptionConstant)){Reject("constraints");continue;}
+                    if(p is IHandlerUpdate h)h.UpdateHandler(sav);
+                    p.RefreshChecksum();
+                    if(!Deep(p)){Reject("transfer");continue;}
+                    var la=new LegalityAnalysis(p);
+                    var e=la.EncounterOriginal;
+                    bool same=e.GetType()==refEncounter.GetType()&&Location(e)==Location(refEncounter);
+                    long score=(same?1000000000L:0)+(e.GetType().Name.Contains("Slot")?100000000L:0)+(100-p.CurrentLevel)*100000L+IV(p)*100L;
+                    if(p.Ball==reference.Ball)score+=10;
+                    if(score>bestScore){best=p;bestScore=score;}
+                  }catch(Exception ex){Reject(ex.GetType().Name);}
+                }
+              }
+              if(best==null)throw new Exception("No strict independent candidate for "+species+": "+JsonSerializer.Serialize(failures));
+              pids.Add(best.PID);ecs.Add(best.EncryptionConstant);
+              return best;
+          }
+          EncounterEvent.RefreshMGDB();
+          bool smoke=args.Length==1&&args[0]=="--smoke";
+          if(!smoke&&args.Length!=2)throw new ArgumentException("Usage: IndependentRng INPUT_MAIN OUTPUT_MAIN");
+          SAV7USUM sav=smoke?new SAV7USUM():new SAV7USUM(File.ReadAllBytes(args[0]));
+          if(!smoke&&!sav.ChecksumsValid)throw new Exception("Invalid input checksum");
+          RecentTrainerCache.SetRecentTrainer(sav);
+          var original=sav.BoxData.Where(p=>p.Species!=0).ToArray();
+          var pids=original.Select(p=>p.PID).ToHashSet();var ecs=original.Select(p=>p.EncryptionConstant).ToHashSet();
+          var rows=new List<object>();
+          var edits=new Dictionary<int,PKM>();
+          if(!smoke){
+              foreach(var (box,slot,species) in new (int,int,ushort)[]{(4,2,92),(4,3,93),(5,17,137),(5,27,147),(5,28,148)}){
+                  int i=(box-1)*30+slot-1;
+                  var p=sav.GetBoxSlotAtIndex(i);
+                  if(p.Species!=species)throw new Exception("Unexpected species at "+box+"/"+slot);
+                  p.Language=(int)LanguageID.Japanese;
+                  if(!p.IsNicknamed)p.ClearNickname();
+                  p.OriginalTrainerName=Fullwidth(p.OriginalTrainerName);
+                  p.RefreshChecksum();
+                  if(!Deep(p))throw new Exception("Language edit failed legality "+box+"/"+slot+" "+new LegalityAnalysis(p).Report());
+                  edits.Add(i,p);rows.Add(Row(p,i+1));
+              }
+          }
+          foreach(var (species,start) in new (ushort,int)[]{(133,16),(25,21)}){
+              PKM reference;
+              if(smoke){
+                  var tr=BlankSaveFile.Get(GameVersion.US,"テスト",LanguageID.Japanese);
+                  tr.TID16=12345;tr.SID16=23456;
+                  var blank=new PK7{Species=species,Version=GameVersion.US,Form=0};
+                  var enc=EncounterMovesetGenerator.GenerateEncounters(blank,ReadOnlyMemory<ushort>.Empty,GameVersion.US)
+                    .First(e=>e.Species==species&&e.Form==0&&!e.IsEgg&&e is IEncounterConvertible&&e.GetType().Name.Contains("Slot"));
+                  reference=((IEncounterConvertible)enc).ConvertToPKM(tr,EncounterCriteria.Unrestricted with {Nature=Nature.Timid,Shiny=Shiny.AlwaysSquare});
+                  reference.RefreshChecksum();
+              }else{
+                  reference=original.FirstOrDefault(p=>p.Species==species&&p.Form==0&&p.IsShiny&&p.Language==(int)LanguageID.Japanese)
+                    ??throw new Exception("No Japanese shiny reference for "+species);
+              }
+              for(int j=0;j<5;j++){
+                  int i=28*30+start+j-1;
+                  if(!smoke&&sav.GetBoxSlotAtIndex(i).Species!=0)throw new Exception("Destination occupied "+(i+1));
+                  var p=Search(sav,reference,pids,ecs,smoke?3:16);
+                  edits.Add(i,p);rows.Add(Row(p,i+1));
+                  Console.WriteLine(JsonSerializer.Serialize(rows[^1]));
+              }
+          }
+          if(edits.Count!=(smoke?10:15))throw new Exception("Incorrect number of edits");
+          foreach(var e in edits)sav.SetBoxSlotAtIndex(e.Value,e.Key,EntityImportSettings.Verbatim);
+          var data=sav.Write().ToArray();var readback=new SAV7USUM(data);
+          RecentTrainerCache.SetRecentTrainer(readback);
+          if(!readback.ChecksumsValid)throw new Exception("Output checksum failed");
+          foreach(var e in edits){
+              var p=readback.GetBoxSlotAtIndex(e.Key);
+              if(p.PID!=e.Value.PID||p.EncryptionConstant!=e.Value.EncryptionConstant||p.Language!=e.Value.Language||!Deep(p))throw new Exception("Readback failed "+e.Key);
+          }
+          var output=smoke?"rng-smoke.json":args[1]+".rng.json";
+          File.WriteAllText(output,JsonSerializer.Serialize(rows,new JsonSerializerOptions{WriteIndented=true}));
+          if(!smoke){
+              if(File.Exists(args[1]))throw new Exception("Output already exists");
+              File.WriteAllBytes(args[1],data);
+          }
+          Console.WriteLine("VERIFIED "+edits.Count);
+          CS
+          dotnet publish "$RUNNER_TEMP/independent" -c Release -r linux-x64 --self-contained true -o cli-linux
+      - name: Run ten independent synthetic search candidates
+        run: ./cli-linux/independent --smoke
+      - name: Build Windows portable CLI
+        run: dotnet publish "$RUNNER_TEMP/independent" -c Release -r win-x64 --self-contained true -o cli-win
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-rng-cli
+          path: |
+            cli-linux/
+            cli-win/
+            rng-smoke.json
+          retention-days: 7
