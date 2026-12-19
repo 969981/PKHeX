@@ -1,0 +1,29 @@
+name: Offline Core
+on:
+  push:
+    branches: [build/offline-core-4920]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: |
+          dotnet build PKHeX.Core -c Release -o /tmp/core
+          mkdir kit
+          cp /tmp/core/PKHeX.Core.dll kit/
+          root=$(dirname "$(readlink -f "$(which dotnet)")")
+          cp -r "$root/host" "$root/dotnet" kit/
+          mkdir -p kit/shared/Microsoft.NETCore.App
+          cp -r "$root"/shared/Microsoft.NETCore.App/10.* kit/shared/Microsoft.NETCore.App/
+          cp -r "$root"/sdk/10.*/Roslyn/bincore kit/compiler
+          tar czf kit.tar.gz kit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OfflineCore
+          path: kit.tar.gz
+          retention-days: 1
