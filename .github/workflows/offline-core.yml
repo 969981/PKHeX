@@ -19,8 +19,8 @@ jobs:
           root=$(dirname "$(readlink -f "$(which dotnet)")")
           cp -r "$root/host" "$root/dotnet" kit/
           mkdir -p kit/shared/Microsoft.NETCore.App
-          cp -r "$root"/shared/Microsoft.NETCore.App/10.* kit/shared/Microsoft.NETCore.App/
-          cp -r "$root"/sdk/10.*/Roslyn/bincore kit/compiler
+          cp -r "$(ls -d "$root"/shared/Microsoft.NETCore.App/10.* | sort -V | tail -1)" kit/shared/Microsoft.NETCore.App/
+          cp -r "$root/sdk/$(dotnet --version)"/Roslyn/bincore kit/compiler
           tar czf kit.tar.gz kit
       - uses: actions/upload-artifact@v4
         with:
