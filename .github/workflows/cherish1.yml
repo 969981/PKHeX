@@ -1,0 +1,30 @@
+name: Cherish 1
+on:
+  push:
+    branches: [ci/cherish25-20261225]
+    paths: ['.github/workflows/cherish1.yml']
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: |
+          dotnet new console -o GiftTool -f net10.0
+          dotnet add GiftTool reference PKHeX.Core
+          cat > GiftTool/Program.cs <<'CS'
+          using PKHeX.Core;
+          int[][] ids=[[486,289,448,52],[560,125,126,93,67,79,373,38,442,230],[687,383,382,417,144,115,497],[59,103,262,142]];
+          MysteryGift[][] db=[EncounterEvent.MGDB_G4,EncounterEvent.MGDB_G5,EncounterEvent.MGDB_G6,EncounterEvent.MGDB_G7];
+          for(int i=0;i<4;i++)foreach(var s in ids[i])foreach(var m in db[i].Where(x=>x.Species==s&&x.Ball==16))Console.WriteLine($"{i+4} {s} {m.CardID} {m.OriginalTrainerName} {m.TID16} {m.CardTitle}");
+          CS
+          dotnet run --project GiftTool -c Release
+      - uses: actions/upload-artifact@v4
+        if: success() && hashFiles('out/**') != ''
+        with:
+          name: Cherish25
+          path: out/
