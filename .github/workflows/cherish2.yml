@@ -1,0 +1,67 @@
+name: Cherish 2
+on:
+  push:
+    branches: [ci/cherish25-20261225]
+    paths: ['.github/workflows/cherish2.yml']
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: |
+          dotnet new console -o GiftTool -f net10.0
+          dotnet add GiftTool reference PKHeX.Core
+          cat > GiftTool/Program.cs <<'CS'
+          using PKHeX.Core;
+          int[][] ids=[[486,289,448,52],[560,125,126,93,67,79,373,38,442,230],[687,383,382,417,144,115,497],[59,103,262,142]];
+          MysteryGift[][] db=[EncounterEvent.MGDB_G4,EncounterEvent.MGDB_G5,EncounterEvent.MGDB_G6,EncounterEvent.MGDB_G7];
+          int[] cards=[15,0,153,43,37,2,2,2,2,2,64,101,156,167,552,82,82,1019,148,27,1505,615,617,280,685];
+          int[] dates=[20090310,20090108,20080817,20090321,20110814,20101010,20101010,20101010,20101010,20101010,20120428,20120512,20130817,20130929,20150810,20150704,20150705,20141115,20160401,20140530,20150110,20170701,20170819,20180203,20190817];
+          string[] names="雷吉奇卡斯 请假王 路卡利欧 喵喵 头巾混混 电击兽 鸭嘴火兽 鬼斯通 豪力 呆呆兽 暴飞龙 九尾 花岩怪 刺龙王 乌贼王 固拉多 盖欧卡 帕奇利兹 急冻鸟 袋兽 君主蛇 风速狗 椰蛋树 大狼犬 化石翼龙".Split();
+          Directory.CreateDirectory("out");
+          var sav=new SAV7USUM();
+          var pc=new byte[32*30*232];
+          var report=new List<string>{"Slot,Name,Gen,Card,OT,ID,Lang,Date,Shiny,Native,PK7"};
+          int n=-1,ok=0;
+          for(int i=0;i<4;i++)foreach(int s in ids[i]){
+           n++;
+           try{
+           int lang=s switch{417=>8,486 or 448 or 560 or 687 or 59 or 103 or 142=>2,_=>1};
+           var v=i switch{0=>GameVersion.D,1=>s==230||s==442?GameVersion.B2:GameVersion.B,2=>s==417||s==115?GameVersion.X:GameVersion.OR,_=>s==262||s==142?GameVersion.US:GameVersion.SN};
+           var tr=new SimpleTrainerInfo(v){Language=lang,OT=lang==1?"ユウ":lang==8?"민수":"Simon",TID16=22103,SID16=33101,Country=(byte)(lang==1?1:lang==8?136:49),Region=1,ConsoleRegion=(byte)(lang==1?0:lang==8?5:1)};
+           var date=DateOnly.ParseExact(dates[n].ToString(),"yyyyMMdd");
+           string err="missing";
+           foreach(var m in db[i].Where(x=>x.Species==s&&x.CardID==cards[n]&&x.Ball==16)){
+           if(s==497&&m.TID16!=1095)continue;
+           var p=m.ConvertToPKM(tr);
+           p.MetDate=date;p.RefreshChecksum();
+           byte[] raw=new byte[p.SIZE_STORED];p.WriteDecryptedDataStored(raw);
+           PKM a=i switch{0=>new PK4(raw.ToArray()),1=>new PK5(raw.ToArray()),2=>new PK6(raw.ToArray()),_=>new PK7(raw.ToArray())};
+           var la=new LegalityAnalysis(a);
+           if(!la.Valid||a.Language!=lang||a.IsShiny&&s is 382 or 383){err=$"{a.Language} {la.Report()}";continue;}
+           var b=(PK7)EntityConverter.ConvertToType(a.Clone(),typeof(PK7),out _)!;
+           b.HeldItem=0;b.RefreshChecksum();b.WriteDecryptedDataStored(pc.AsSpan(n*232,232));
+           var c=new PK7(pc.AsSpan(n*232,232).ToArray());var lb=new LegalityAnalysis(c);
+           if(!lb.Valid||c.Species!=s||!c.ChecksumValid){err=lb.Report();continue;}
+           string file=$"{n+1:D2}_{names[n]}";
+           Directory.CreateDirectory($"out/Gen{i+4}");File.WriteAllBytes($"out/Gen{i+4}/{file}.pk{i+4}",raw);
+           report.Add($"{n+1},{names[n]},{i+4},{m.CardID},{a.OriginalTrainerName},{a.DisplayTID},{lang},{date:yyyy-MM-dd},{a.IsShiny},PASS,PASS");
+           Console.WriteLine("OK "+report.Last());ok++;break;
+           }
+           if(ok!=report.Count-1||!File.Exists($"out/Gen{i+4}/{n+1:D2}_{names[n]}.pk{i+4}"))Console.WriteLine($"FAIL {s} {err}");
+           }catch(Exception e){Console.WriteLine($"FAIL {s} {e}");}
+          }
+          File.WriteAllBytes("out/pc_data.bin",pc);File.WriteAllLines("out/check.csv",report,System.Text.Encoding.UTF8);
+          if(ok!=25)throw new Exception($"Total {ok}");
+          CS
+          dotnet run --project GiftTool -c Release
+      - uses: actions/upload-artifact@v4
+        if: success() && hashFiles('out/**') != ''
+        with:
+          name: Cherish25
+          path: out/
